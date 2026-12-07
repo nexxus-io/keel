@@ -1,0 +1,211 @@
+openapi: 3.0.3
+info:
+  title: Keel组织管理接口（开发中）
+  version: 0.1.0
+  description: |
+    目前提供组织列表、新增、编辑、移动及账号成员关系查询和整组替换，不提供组织停用或删除。
+    接口尚未完成性能和生产安全验收。
+paths:
+  /api/v1/organizations:
+    get:
+      summary: 按权限范围查询组织
+      description: |
+        需要 org.read，服务端逐项过滤有效组织；不同角色的动作与范围不会拼接。
+        若有权查看组织但无权查看其父组织，parent_id 返回空字符串且 parent_hidden 为 true；
+        根组织的 parent_id 为空且 parent_hidden 为 false。列表不返回总数。
+        按 ID 升序游标分页，跨页不保证固定快照。最多扫描 5000 个候选组织；达到上限
+        且无法确认是否还有下一条时返回 422。成功查询记录审计，审计失败不返回数据。
+        列表为每个可见组织返回创建下级、编辑和移动的瞬时权限提示；移动提示不检查
+        具体目标、环路及未注册权限影响。提示不授权写入；旧版本缺失时客户端应默认只读。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: search
+          in: query
+          description: 名称子串，不区分大小写，最多 120 个 Unicode 字符。
+          schema: { type: string }
+        - name: after
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 可见组织页面；无总数。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [units, next_after]
+                properties:
+                  units: { type: array, items: { $ref: '#/components/schemas/Unit' } }
+                  next_after: { type: string }
+        '400': { description: 查询参数无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 首次改密或权限不允许 }
+        '422': { description: 达到扫描上限，需缩小搜索 }
+        '503': { description: 依赖或审计不可用 }
+    post:
+      summary: 在有权管理的父组织下新增组织
+      description: |
+        需要父组织上的 org.create 权限，不能创建第二个根。节点和审计在同一事务中提交；
+        同一父组织下名称不区分大小写且唯一。不得提供未知字段、重复字段、null 或查询参数。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Keel-Request
+          in: header
+          required: true
+          schema: { type: string, enum: ['1'] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [parent_id, name, kind]
+              properties:
+                parent_id: { type: string, format: uuid }
+                name: { type: string, maxLength: 120 }
+                kind: { type: string, enum: [company, department, team] }
+                description: { type: string, maxLength: 500 }
+      responses:
+        '201':
+          description: 创建成功。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Unit' }
+        '400': { description: 请求无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、范围、父组织状态或首次改密不允许 }
+        '409': { description: 同级组织名称重复，代码 organization_name_taken }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+  /api/v1/organizations/{id}:
+    patch:
+      summary: 按版本编辑组织或移动子树
+      description: |
+        要求 org.update 覆盖目标组织；只要提交 parent_id 就须有全局范围的 org.move，即使其值与当前上级相同。
+        移动会改变其他角色基于组织子树计算的数据范围，应仅授予可信管理员。含未注册权限的子树角色若覆盖范围受影响，则拒绝移动。
+        省略 parent_id 可保留当前父组织，即使该父组织对操作者隐藏；响应只返回 ID 与版本。
+        禁止循环、移动根组织或设置无效父级，同级名称大小写不敏感且唯一。
+        乐观版本控制；每次成功均递增版本，修改与 org.update 审计、提交上级字段时的 org.move 审计同事务。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Keel-Request, in: header, required: true, schema: { type: string, enum: ['1'] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, kind, description, version]
+              properties:
+                name: { type: string, maxLength: 120 }
+                kind: { type: string, enum: [company, department, team] }
+                description: { type: string, maxLength: 500 }
+                parent_id: { type: string, format: uuid, description: 省略时保留原父组织 }
+                version: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: 更新后的组织 ID 和版本。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, version]
+                properties:
+                  id: { type: string, format: uuid }
+                  version: { type: integer, format: int64, minimum: 1 }
+        '400': { description: 请求、组织数据或目标父组织无效 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 权限、范围、首次改密或防跨站请求校验不通过 }
+        '409': { description: 版本、名称、根保护、循环移动或未注册权限子树覆盖变化冲突；后者代码 inactive_permission_scope }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，或范围扫描超限；后者代码 inactive_scope_scan_limit，事务回滚 }
+  /api/v1/organizations/members/{account_id}:
+    parameters:
+      - { name: account_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: 查询账号的完整组织关系
+      description: |
+        需要 user.membership 权限，必须覆盖当前主组织和全部成员组织；空关系需要全局范围。
+        不允许查询本人、超级管理员或停用账号。非超级管理员须具备授予目标所有现有角色的能力，
+        包括停用角色。成功查询记录审计，审计失败不会返回数据。关系不存在时版本为 0。
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 当前完整关系，organizations 按 ID 排序。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MembershipSet' }
+        '400': { description: 输入或查询参数无效 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 权限、范围、目标状态或首次改密不允许 }
+        '503': { description: 数据状态、依赖或审计不可用 }
+    put:
+      summary: 按版本整组替换账号的组织关系
+      description: |
+        要求覆盖当前和拟加入的全部组织，其他授权规则与查询一致。非空集合须包含且仅指定一个主组织；
+        空集合的 primary 为空字符串。首次替换空集合仍创建版本 1；后续无变化保持版本。
+        更新与审计同事务提交，保留仍有效的成员记录 ID；不支持重复字段和未知字段。 主组织变化时，如目标持有含未注册权限的所属组织或子树范围角色，操作被拒绝。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: X-Keel-Request, in: header, required: true, schema: { type: string, enum: ['1'] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, primary, organizations]
+              properties:
+                version: { type: integer, format: int64, minimum: 0 }
+                primary: { type: string, description: 组织 UUID 或空字符串 }
+                organizations: { type: array, maxItems: 1000, uniqueItems: true, items: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: 替换结果，changed 指示是否更新。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/MembershipSet' }
+                  - { type: object, required: [changed], properties: { changed: { type: boolean } } }
+        '400': { description: 请求或查询参数无效 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 权限、范围、目标或组织状态不允许 }
+        '409': { description: 版本冲突或未注册权限范围保护，代码 membership_version_conflict 或 inactive_permission_scope }
+        '413': { description: 请求体超过 131072 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 数据状态、依赖或审计不可用，事务不提交 }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    MembershipSet:
+      type: object
+      required: [version, primary, organizations]
+      properties:
+        version: { type: integer, format: int64, minimum: 0 }
+        primary: { type: string }
+        organizations: { type: array, items: { type: string, format: uuid } }
+    Unit:
+      type: object
+      required: [id, parent_id, parent_hidden, name, kind, description, version, can_create_child, can_update, can_move]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: string, description: 空字符串表示根或不可见父组织。 }
+        parent_hidden: { type: boolean }
+        name: { type: string }
+        kind: { type: string, enum: [company, department, team] }
+        description: { type: string }
+        version: { type: integer, format: int64 }
+        can_create_child: { type: boolean, description: 列表中对该组织创建下级的瞬时提示。 }
+        can_update: { type: boolean, description: 列表中编辑该组织的瞬时提示。 }
+        can_move: { type: boolean, description: 列表中同时具有编辑范围和全局移动权限且目标非根的提示；实际移动仍需校验。 }

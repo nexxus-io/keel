@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.test
+coverage.out
+bin/
+dist/
+node_modules/
+*.tsbuildinfo
+
+__pycache__/
+*.pyc
+
+/artifacts/

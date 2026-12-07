@@ -1,0 +1,55 @@
+openapi: 3.0.3
+info:
+  title: Keel审计查询接口（开发中）
+  version: 0.1.0
+  description: |
+    查询当前存储的成功操作审计；失败操作审计、防篡改、归档与生产验收尚未完成。
+paths:
+  /api/v1/audit/events:
+    get:
+      summary: 分页查询成功操作审计
+      description: |
+        需要有效 Bearer 令牌、已完成首次改密且拥有全局范围 audit.read。
+        查询和自身成功审计在同一事务中执行，审计失败不返回记录。查询词不会写入审计。
+        按事件 ID 降序游标分页，不返回总数，跨页不是固定快照。ID 和游标使用十进制字符串，
+        避免 JavaScript 整数精度丢失；顺序不保证严格等于发生时间或事务提交顺序。
+        时间筛选为 since（含）到 until（不含）。只接受所列参数，重复或未知参数返回 400。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: actor_id, in: query, schema: { type: string, format: uuid }, description: 精确匹配操作者 ID。 }
+        - { name: action, in: query, schema: { type: string, maxLength: 128 }, description: 精确匹配动作代码。 }
+        - { name: before, in: query, schema: { type: string, pattern: '^[0-9]+$' }, description: 上一页 next_before，必须大于零。 }
+        - { name: since, in: query, schema: { type: string, format: date-time }, description: RFC 3339 时间，包含边界。 }
+        - { name: until, in: query, schema: { type: string, format: date-time }, description: RFC 3339 时间，不含边界，须晚于 since。 }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: 可查询事件和下一页游标；next_before 为空时结束。
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, next_before]
+                properties:
+                  next_before: { type: string }
+                  entries:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, actor_id, action, target_kind, target_id, occurred_at]
+                      properties:
+                        id: { type: string }
+                        actor_id: { type: string, format: uuid }
+                        action: { type: string }
+                        target_kind: { type: string }
+                        target_id: { type: string }
+                        occurred_at: { type: string, format: date-time }
+        '400': { description: 查询参数无效、未知或重复 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 缺少全局权限或首次改密未完成 }
+        '503': { description: 审计数据、依赖或查询审计不可用 }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }

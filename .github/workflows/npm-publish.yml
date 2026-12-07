@@ -1,0 +1,50 @@
+name: Publish web package to npm
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published Keel release tag
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Download the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[01]\.[0-9]+\.[0-9]+(-(dev|rc)\.[0-9]+)?$ ]]
+          mkdir release
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir release --pattern '*'
+          (cd release && sha256sum -c SHA256SUMS)
+          python3 - <<'PY'
+          import json, os, tarfile
+          from pathlib import Path
+          tag = os.environ["RELEASE_TAG"]
+          manifest = json.loads(Path("release/manifest.json").read_text())
+          assert manifest["version"] == tag
+          with tarfile.open(f"release/keel-web-{tag[1:]}.tgz") as archive:
+              package = json.load(archive.extractfile("package/package.json"))
+          assert package["name"] == "@nexxus-io/keel-web" and package["version"] == tag[1:]
+          assert package["private"] is False and package["license"] == "Apache-2.0"
+          PY
+      - name: Publish using npm trusted publishing
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g npm@11.6.2
+          dist_tag=latest
+          if [[ "$RELEASE_TAG" == *-* ]]; then dist_tag=next; fi
+          npm publish "release/keel-web-${RELEASE_TAG#v}.tgz" --registry=https://registry.npmjs.org/ --access public --tag "$dist_tag" --provenance

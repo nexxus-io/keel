@@ -1,0 +1,133 @@
+openapi: 3.0.3
+info:
+  title: Keel Identity API
+  version: 0.1.0
+  description: >-
+    开发中的身份 API。访问令牌短期有效，刷新令牌通过 HttpOnly Cookie 传递；
+    系统管理及跨模块强制改密尚未完成。需要访问令牌的接口仅接受一个 Authorization 头；
+    写接口仅接受一个值为 1 的 X-Keel-Request 头。
+    登录和改密的 JSON 最大 8192 字节，拒绝重复、未知或缺失字段、null 和大小写别名。
+paths:
+  /api/v1/auth/login:
+    post:
+      summary: 使用账号和密码登录
+      security:
+        - ClientHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, password]
+              properties:
+                login: {type: string, maxLength: 254}
+                password: {type: string, format: password, description: '最长 72 字节'}
+      responses:
+        '200': {$ref: '#/components/responses/TokenIssued'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: '请求来源或客户端请求头校验失败；响应可以是纯文本'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/refresh:
+    post:
+      summary: 一次性轮换刷新令牌并签发访问令牌
+      description: |
+        已使用的历史令牌再次提交会撤销对应会话；不影响同一账号其他独立会话。
+        并发重复刷新或重试丢失响应的旧令牌也会触发撤销，客户端须协调刷新并重新登录。
+        必须且只能提交一个同名刷新 Cookie；重复 Cookie 返回 401，不轮换或撤销原会话。
+      security:
+        - ClientHeader: []
+          RefreshCookie: []
+      responses:
+        '200': {$ref: '#/components/responses/TokenIssued'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: '请求来源或客户端请求头校验失败；响应可以是纯文本'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/me:
+    get:
+      summary: 查询已认证主体的账号信息
+      security:
+        - AccessToken: []
+      responses:
+        '200':
+          description: 当前账号
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account_id, login, super_admin, must_change_password]
+                properties:
+                  account_id: {type: string, format: uuid}
+                  login: {type: string}
+                  super_admin: {type: boolean}
+                  must_change_password: {type: boolean}
+        '401': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/password:
+    put:
+      summary: 修改当前账号密码并撤销该账号所有会话
+      security:
+        - AccessToken: []
+          ClientHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: {type: string, format: password}
+                new_password: {type: string, format: password, description: '10–72 字节'}
+      responses:
+        '204': {description: 密码修改成功，现有会话已撤销}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: '请求来源或客户端请求头校验失败；响应可以是纯文本'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/logout:
+    post:
+      summary: 撤销当前会话
+      security:
+        - AccessToken: []
+          ClientHeader: []
+      responses:
+        '204': {description: 会话已撤销}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: '请求来源或客户端请求头校验失败；响应可以是纯文本'}
+        '503': {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    AccessToken: {type: http, scheme: bearer, bearerFormat: JWT}
+    RefreshCookie: {type: apiKey, in: cookie, name: keel_refresh}
+    ClientHeader: {type: apiKey, in: header, name: X-Keel-Request, description: '必须为 1'}
+  responses:
+    TokenIssued:
+      description: 已签发访问令牌；响应 Cookie 包含刷新令牌
+      headers:
+        Set-Cookie:
+          description: HttpOnly、SameSite=Strict 的刷新令牌 Cookie
+          schema: {type: string}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [access_token, token_type]
+            properties:
+              access_token: {type: string}
+              token_type: {type: string, enum: [Bearer]}
+    Error:
+      description: 输入、认证、来源或依赖错误；不返回凭证
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              code: {type: string}

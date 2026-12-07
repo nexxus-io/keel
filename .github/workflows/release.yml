@@ -1,0 +1,53 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Validate release and publish component tags
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$GITHUB_REF_NAME"
+          python3 scripts/check-release-readiness.py --version "$version"
+          revision="$(git rev-parse HEAD)"
+          for component in foundation platform web; do
+            tag="$component/$version"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              test "$(git rev-parse "refs/tags/$tag^{}")" = "$revision"
+            else
+              git tag "$tag" "$revision"
+            fi
+          done
+          git push --atomic origin "refs/tags/foundation/$version" "refs/tags/platform/$version" "refs/tags/web/$version"
+      - name: Fetch verified Go modules and build release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/prepare-release-assets.py artifacts/release --version "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)"
+          (cd artifacts/release && sha256sum -c SHA256SUMS)
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" artifacts/release/* --verify-tag --generate-notes "${flags[@]}"

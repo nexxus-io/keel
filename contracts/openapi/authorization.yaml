@@ -1,0 +1,297 @@
+openapi: 3.0.3
+info:
+  title: Keel角色查询接口（开发中）
+  version: 0.2.0
+  description: |
+    这是尚未完成性能和生产安全验收的开发接口。提供角色查询和维护；
+    用户角色分配支持查询和整组替换；用户管理与导航接口分别见对应的接口契约。
+    所有写入都在服务端校验权限、范围与版本并记录审计。
+paths:
+  /api/v1/authorization/roles:
+    get:
+      summary: 查询调用者有权管理的角色
+      description: |
+        服务端校验身份、首次改密、role.read 的全部数据范围，以及每个角色的可管理范围。
+        结果以角色 ID 升序游标分页；无总数，跨页不保证一致快照。
+        成功访问会记录不含搜索内容的审计事件；审计失败不返回成功页面。
+        只接受下列参数，重复参数或未知参数返回 400。单次最多扫描 5000 条候选记录，
+        超限时返回 422，调用方应缩小搜索范围。
+        权限目录和操作提示只随成功的角色查询返回并记录同一查询审计。
+        操作提示不判断目标内置状态、角色分配、权限有效性和拟授予范围，也不授权写操作；
+        写入时仍由服务端重新校验。旧版本不返回这些字段，客户端应默认不允许写操作。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string, maxLength: 180 }
+          description: 角色名称搜索，不区分大小写。
+        - name: after
+          in: query
+          schema: { type: string, format: uuid }
+          description: 上一页返回的 next_after；最后一页为空字符串。
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 按权限过滤后的页面
+          headers:
+            Cache-Control:
+              schema: { type: string, example: no-store }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles, next_after, can_create, can_update, can_status, can_delete, permissions]
+                properties:
+                  roles:
+                    type: array
+                    items: { $ref: '#/components/schemas/Role' }
+                  next_after: { type: string }
+                  can_create: { type: boolean, description: 当前账号具有全局 role.create 的提示 }
+                  can_update: { type: boolean, description: 当前账号具有全局 role.update 的提示 }
+                  can_status: { type: boolean, description: 当前账号具有全局 role.status 的提示 }
+                  can_delete: { type: boolean, description: 当前账号具有全局 role.delete 的提示 }
+                  permissions:
+                    type: array
+                    description: 当前启动时已注册的权限定义及直接依赖，不代表调用者有权授予所有权限。
+                    items:
+                      type: object
+                      required: [code, requires]
+                      properties:
+                        code: { type: string }
+                        requires: { type: array, items: { type: string } }
+        '400': { description: 查询参数无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 必须先改密或权限不足 }
+        '409': { description: 当前角色权限状态无效，代码 role_permission_state }
+        '422': { description: 候选角色过多，需缩小搜索 }
+        '503': { description: 身份或授权服务当前不可用 }
+    post:
+      summary: 创建角色
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WriteHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleInput' }
+      responses:
+        '201': { $ref: '#/components/responses/RoleResult' }
+        '400': { description: 参数、权限标识或范围无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 未完成改密、缺少权限或跨站校验失败 }
+        '409': { description: 角色名称重复或当前角色权限状态无效，代码 role_name_taken 或 role_permission_state }
+        '413': { description: 请求体超过 128 KiB }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+  /api/v1/authorization/roles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      summary: 修改角色定义
+      description: 已有未注册权限可原样保留或显式移除；保留时不能变更数据范围，也不能新增未注册权限。普通管理员不能管理含未注册权限的角色。
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WriteHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleRevision' }
+      responses:
+        '200': { $ref: '#/components/responses/RoleResult' }
+        '400': { description: 请求无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、范围、改密或跨站校验失败 }
+        '404': { description: 角色不存在 }
+        '409': { description: '冲突代码：version_conflict、protected_role、role_name_taken、inactive_permission_scope、role_permission_state' }
+        '413': { description: 请求体超过 128 KiB }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+    delete:
+      summary: 删除未分配且非内置角色
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/WriteHeader' }
+        - name: version
+          in: query
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '204': { description: 删除成功 }
+        '400': { description: 请求无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、范围、改密或跨站校验失败 }
+        '404': { description: 角色不存在 }
+        '409': { description: '冲突代码：version_conflict、protected_role、role_assigned、role_permission_state' }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+  /api/v1/authorization/roles/{id}/status:
+    patch:
+      summary: 启用或停用角色
+      description: 含未注册权限或缺失前置权限的停用角色不能启用；已启用角色可停用。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - { $ref: '#/components/parameters/WriteHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, enabled]
+              properties:
+                version: { type: integer, format: int64, minimum: 1 }
+                enabled: { type: boolean }
+      responses:
+        '200': { $ref: '#/components/responses/RoleResult' }
+        '400': { description: 请求无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、范围、改密或跨站校验失败 }
+        '404': { description: 角色不存在 }
+        '409': { description: '冲突代码：version_conflict、protected_role、inactive_role_permissions、role_permission_state' }
+        '413': { description: 请求体超过 128 KiB }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+
+  /api/v1/authorization/users/{id}/roles:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: 查询可管理目标的角色分配
+      description: |
+        需要全范围 user.assign，并且调用者对目标的现有角色均有授予权。
+        自身不允许作为目标；超级管理员、停用或不存在的目标不可操作。
+        成功查询记录审计，审计失败不返回查询结果。
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 角色分配集合及其版本；尚无分配时版本为 0
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentSet' }
+        '400': { description: 目标格式无效、目标为自身或查询参数无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、授权范围、目标状态或首次改密不允许 }
+        '409': { description: 当前角色权限状态无效，代码 role_permission_state }
+        '503': { description: 依赖、分配状态或审计不可用 }
+    put:
+      summary: 整组替换目标的角色分配
+      description: |
+        只接受调用者可授予的角色；禁止新增停用、含未注册权限或缺少前置权限的角色。version 必须匹配当前值，
+        零表示从未有过分配记录，首次非空分配后为 1。未改变集合时版本不变且 changed=false。
+        增删记录与数据在同一事务提交；无变化的替换也记录审计，审计失败则不返回成功。
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/WriteHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, role_ids]
+              properties:
+                version: { type: integer, format: int64, minimum: 0 }
+                role_ids:
+                  type: array
+                  maxItems: 1000
+                  uniqueItems: true
+                  items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 新的分配集合；changed 表示是否发生实际变化
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentResult' }
+        '400': { description: 请求、版本或角色 ID 无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、授权范围、目标状态、首次改密或跨站校验不允许 }
+        '409': { description: '冲突代码：version_conflict、disabled_role、inactive_role_permissions、role_permission_state' }
+        '413': { description: 请求体超过 128 KiB }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖、分配状态或审计不可用，事务不提交 }
+
+components:
+  parameters:
+    WriteHeader:
+      name: X-Keel-Request
+      in: header
+      required: true
+      schema: { type: string, enum: ['1'] }
+  responses:
+    RoleResult:
+      description: 角色操作成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Role' }
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    AssignmentSet:
+      type: object
+      required: [version, role_ids]
+      properties:
+        version: { type: integer, format: int64, minimum: 0 }
+        role_ids: { type: array, items: { type: string, format: uuid } }
+    AssignmentResult:
+      type: object
+      required: [version, role_ids, changed]
+      properties:
+        version: { type: integer, format: int64, minimum: 0 }
+        role_ids: { type: array, items: { type: string, format: uuid } }
+        changed: { type: boolean }
+    ScopeInput:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: [self, organization, subtree, custom, all] }
+        organizations: { type: array, maxItems: 1000, items: { type: string, format: uuid } }
+        include_descendants: { type: boolean }
+    RoleInput:
+      type: object
+      description: 只接受小写声明字段；禁止重复字段及 null，整个请求体不超过 128 KiB。
+      additionalProperties: false
+      required: [name, permissions, scope]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 180 }
+        permissions: { type: array, minItems: 1, maxItems: 1000, items: { type: string } }
+        scope: { $ref: '#/components/schemas/ScopeInput' }
+    RoleRevision:
+      type: object
+      additionalProperties: false
+      required: [name, permissions, scope, version]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 180 }
+        permissions: { type: array, minItems: 1, maxItems: 1000, items: { type: string } }
+        scope: { $ref: '#/components/schemas/ScopeInput' }
+        version: { type: integer, format: int64, minimum: 1 }
+    Role:
+      type: object
+      required: [id, name, permissions, scope, enabled, built_in, version]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        permissions: { type: array, items: { type: string } }
+        scope:
+          type: object
+          required: [kind, organizations, include_descendants]
+          properties:
+            kind: { type: string, enum: [self, organization, subtree, custom, all] }
+            organizations: { type: array, items: { type: string, format: uuid } }
+            include_descendants: { type: boolean }
+        enabled: { type: boolean }
+        built_in: { type: boolean }
+        version: { type: integer, format: int64 }

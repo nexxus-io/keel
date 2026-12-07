@@ -1,0 +1,163 @@
+openapi: 3.0.3
+info:
+  title: Keel导航接口（开发中）
+  version: 0.1.0
+  description: |
+    按当前用户的功能权限返回已装配模块声明的导航；页面可见不构成业务授权。
+    菜单由模块在启动时声明，展示属性可由全局管理员修改；路由为预留的工作台路径。
+paths:
+  /api/v1/navigation:
+    get:
+      summary: 获取当前用户的导航
+      security: [{ bearerAuth: [] }]
+      description: |
+        需要有效访问令牌；首次改密前禁止访问。对每个页面检查是否有对应功能权限，
+        不在此检查具体资源的数据范围；无可见子项的目录被隐藏。成功读取写审计，审计失败不返回数据。
+        返回不包含权限标识或未启用模块的项目。不接受查询参数；响应 Cache-Control 为 no-store。
+      responses:
+        '200':
+          description: 当前用户的导航树，entries 可为空。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries: { type: array, items: { $ref: '#/components/schemas/Entry' } }
+        '400': { description: 不支持查询参数 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 首次改密等状态不允许 }
+        '503': { description: 依赖或审计不可用 }
+  /api/v1/navigation/manage:
+    get:
+      summary: 查询所有已装配菜单及展示配置
+      description: 需要全局范围 navigation.manage，包括隐藏项。成功读取写审计。
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: 包含当前有效展示值和版本号的完整树。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries: { type: array, items: { $ref: '#/components/schemas/ManageEntry' } }
+        '400': { description: 不支持查询参数 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 需要全局管理权限或先改密 }
+        '503': { description: 依赖、存储状态或审计不可用 }
+  /api/v1/navigation/manage/{id}:
+    put:
+      summary: 修改已装配菜单的展示配置
+      description: |
+        需要全局范围 navigation.manage。按版本比较更新，未修改也记录审计；
+        version 为 0 表示尚无配置记录，首次变更创建版本 1。隐藏目录同时隐藏其子项。
+        模块归属、树结构、路由和权限由代码声明，不能在此修改。审计失败时变更回滚。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: X-Keel-Request, in: header, required: true, schema: { type: string, enum: ['1'] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, icon, order, hidden, version]
+              properties:
+                title: { type: string, minLength: 1, description: UTF-8 编码最多 240 字节 }
+                icon: { type: string, description: 空字符串或小写图标标识 }
+                order: { type: integer, minimum: -100000, maximum: 100000 }
+                hidden: { type: boolean }
+                version: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200':
+          description: 变更结果，changed 表示是否产生变化。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry, changed]
+                properties:
+                  entry: { $ref: '#/components/schemas/ManageEntry' }
+                  changed: { type: boolean }
+        '400': { description: 请求或查询参数无效 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 权限、首次改密或防跨站请求校验不通过 }
+        '404': { description: 已装配菜单不存在 }
+        '409': { description: 版本冲突，代码 navigation_version_conflict }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖、存储状态或审计不可用，事务不提交 }
+  /api/v1/navigation/manage/{id}/reset:
+    post:
+      summary: 恢复菜单展示配置并跟随模块默认值
+      description: |
+        需要全局范围 navigation.manage。提交当前版本，恢复标题、图标、顺序和显示状态，
+        以后跟随已装配模块的默认声明。对已自定义的项递增版本，已跟随默认时保持版本；
+        两种情况都写入审计。版本不匹配返回 409，审计失败回滚。
+        已恢复的项目仍保留版本记录，避免旧版本请求覆盖恢复结果。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: X-Keel-Request, in: header, required: true, schema: { type: string, enum: ['1'] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200':
+          description: 恢复结果，changed 表示是否有实际变化。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entry, changed]
+                properties:
+                  entry: { $ref: '#/components/schemas/ManageEntry' }
+                  changed: { type: boolean }
+        '400': { description: 请求或查询参数无效 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 权限、首次改密或防跨站请求校验不通过 }
+        '404': { description: 已装配菜单不存在 }
+        '409': { description: 版本冲突，代码 navigation_version_conflict }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖、存储状态或审计不可用，事务不提交 }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+  schemas:
+    ManageEntry:
+      type: object
+      required: [id, owner, title, icon, path, permission, order, hidden, using_default, version, children]
+      properties:
+        id: { type: string }
+        owner: { type: string }
+        title: { type: string }
+        icon: { type: string }
+        path: { type: string }
+        permission: { type: string }
+        order: { type: integer }
+        hidden: { type: boolean }
+        using_default: { type: boolean, description: 是否跟随当前模块声明的默认展示配置 }
+        version: { type: integer, format: int64 }
+        children: { type: array, items: { $ref: '#/components/schemas/ManageEntry' } }
+    Entry:
+      type: object
+      required: [id, title, icon, path, order, children]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        icon: { type: string }
+        path: { type: string, description: 目录为空字符串，页面为本地路径。 }
+        order: { type: integer }
+        children: { type: array, items: { $ref: '#/components/schemas/Entry' } }

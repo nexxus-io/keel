@@ -1,0 +1,257 @@
+openapi: 3.0.3
+info:
+  title: Keel账号管理接口（开发中）
+  version: 0.1.0
+  description: |
+    目前提供普通账号创建、范围过滤列表、资料编辑、启停及管理员密码重置；组织关系由可选的组织管理模块提供，账号删除尚未实现。
+    该接口尚未完成限流、负载及生产安全验收。
+paths:
+  /api/v1/accounts:
+    get:
+      summary: 查询当前用户有权查看的账号
+      description: |
+        根据 user.read 及每个账号的主组织和本人范围逐项过滤，不返回总数。
+        按账号 ID 升序游标分页；跨页不保证固定快照。查询最多扫描 5000 个候选账号，
+        达到上限且无法确认是否还有下一条时返回 422，调用方须缩小搜索条件。成功查询记录不含搜索内容的审计，
+        审计失败不会返回列表。can_create 表示该时刻是否具备全局 user.create 权限；
+        每项 can_update、can_change_status、can_reset_password 表示对该目标的操作提示，
+        涵盖目标保护、范围及目标角色授权能力。may_manage_membership 仅做初步判断，未检查全部兼任组织；这些值仅供界面提示，读取和提交时服务端重新检查。
+        只接受以下参数，重复或未知参数返回 400。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: search
+          in: query
+          description: 登录名子串，不区分大小写，最多 254 字节。
+          schema: { type: string }
+        - name: after
+          in: query
+          description: 上一页 next_after，最后一页为空字符串。
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 可见账号页面，不包含密码哈希、令牌和总数。
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts, next_after, can_create]
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: '#/components/schemas/AccountSummary' }
+                  next_after: { type: string }
+                  can_create: { type: boolean, description: 当前主体是否具有全局用户创建权限的瞬时提示。 }
+        '400': { description: 查询参数无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 未完成首次改密或没有 user.read 权限 }
+        '422': { description: 候选账号过多，需缩小搜索 }
+        '503': { description: 依赖、组织关系或审计不可用 }
+    post:
+      summary: 创建一个需要首次改密的普通账号
+      description: |
+        服务端重新检查登录状态、首次改密、全范围 user.create 和审计。新账号启用，
+        不具有超级管理员标志，不自动分配角色或组织。登录名去除首尾空白后最多 254 字节；
+        初始密码为 10–72 字节，应通过受保护的连接和安全的交付渠道处理。
+        禁止请求体包含未声明字段、重复字段、null 或非小写字段名，不接受查询参数。
+        当前密码哈希在事务持锁期间执行；该接口不能视为生产就绪。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: X-Keel-Request
+          in: header
+          required: true
+          schema: { type: string, enum: ['1'] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [login, initial_password]
+              properties:
+                login: { type: string, description: 最多 254 字节，不允许控制字符。 }
+                initial_password: { type: string, format: password, writeOnly: true, description: 10–72 字节。 }
+      responses:
+        '201':
+          description: 创建成功；响应不包含密码或密码哈希。
+          headers:
+            Cache-Control: { schema: { type: string, example: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, login]
+                properties:
+                  id: { type: string, format: uuid }
+                  login: { type: string }
+        '400': { description: 请求格式、登录名或初始密码无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 首次改密、权限、数据范围或跨站请求校验不允许 }
+        '409': { description: 登录名重复，代码 login_taken }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+  /api/v1/accounts/{id}/profile:
+    put:
+      summary: 按版本修改普通账号资料
+      description: |
+        需要 user.update 权限及目标账号主组织范围，不允许修改本人、超级管理员或不存在的账号。 普通管理员还必须有权授予目标所有角色及其范围，包括停用角色。
+        提交完整的 display_name、email、phone 和 profile_version，允许前三项为空字符串。
+        邮箱和电话号码只是未验证的联系资料，不用于认证或密码找回；邮箱不要求唯一。
+        每次成功更新资料版本递增，账号认证版本和当前会话不变；成功审计和修改同事务。
+        不接受查询参数、未知字段、重复字段或 null。资料不进入审计正文。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Keel-Request, in: header, required: true, schema: { type: string, enum: ['1'] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_name, email, phone, profile_version]
+              properties:
+                display_name: { type: string, maxLength: 120 }
+                email: { type: string, description: 最多 254 字节，空字符串或普通邮箱地址。 }
+                phone: { type: string, maxLength: 32, description: 数字、空格、加号、括号或连字符。 }
+                profile_version: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: 账号 ID 和更新后的资料版本。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, profile_version]
+                properties:
+                  id: { type: string, format: uuid }
+                  profile_version: { type: integer, format: int64 }
+        '400': { description: 资料、请求或账号 ID 无效 }
+        '401': { description: 未认证或会话失效 }
+        '403': { description: 权限、范围、目标或首次改密不允许 }
+        '409': { description: 资料版本冲突，代码 profile_version_conflict }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务回滚 }
+  /api/v1/accounts/{id}/status:
+    patch:
+      summary: 启用或停用普通账号
+      description: |
+        不允许操作自身、超级管理员或不存在的账号；按 user.status 及目标账号的有效主组织
+        进行权限范围检查；普通管理员还必须有权授予目标所有角色及其范围，包括停用角色。version 必须与账号当前版本一致。状态实际变化时版本加一，
+        并撤销目标所有现存会话；重新启用不能恢复旧访问或刷新令牌。
+        重复设置相同状态不增加版本，但仍需写审计；审计失败时事务回滚。
+        不接受查询参数、未知字段、重复字段或 null。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Keel-Request
+          in: header
+          required: true
+          schema: { type: string, enum: ['1'] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, enabled]
+              properties:
+                version: { type: integer, format: int64, minimum: 0 }
+                enabled: { type: boolean }
+      responses:
+        '200':
+          description: 更新后的状态；changed 表示是否发生实际变化。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, enabled, version, changed]
+                properties:
+                  id: { type: string, format: uuid }
+                  enabled: { type: boolean }
+                  version: { type: integer, format: int64 }
+                  changed: { type: boolean }
+        '400': { description: 请求或账号 ID 无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、范围、目标或首次改密不允许 }
+        '409': { description: 账号版本冲突，代码 account_version_conflict }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+
+  /api/v1/accounts/{id}/password:
+    put:
+      summary: 为普通账号设置临时密码
+      description: |
+        需要 user.reset_password 及目标主组织数据范围；禁止操作自身或超级管理员，
+        不存在的目标统一拒绝。普通管理员还必须有权授予目标所有角色及其范围，包括停用角色。version 必须与账号版本一致。重置成功将账号版本加一、
+        撤销全部现有会话，并要求目标下次登录后修改密码；已停用账号可重置但不会自动启用。
+        登录失败锁定不会自动清除。临时密码为 10–72 字节，应通过受保护的连接和安全渠道交付。
+        审计失败时变更回滚，成功响应不包含密码。禁止查询参数、未知字段、重复字段或 null。
+        当前密码哈希在事务持锁期间执行，尚未完成限流、负载和生产安全验收。
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Keel-Request
+          in: header
+          required: true
+          schema: { type: string, enum: ['1'] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, temporary_password]
+              properties:
+                version: { type: integer, format: int64, minimum: 0 }
+                temporary_password: { type: string, format: password, writeOnly: true, description: 10–72 字节。 }
+      responses:
+        '204': { description: 重置成功，无响应正文。 }
+        '400': { description: 请求、账号 ID 或临时密码无效 }
+        '401': { description: 未认证或会话已失效 }
+        '403': { description: 权限、范围、目标或首次改密不允许 }
+        '409': { description: 账号版本冲突，代码 account_version_conflict }
+        '413': { description: 请求体超过 8192 字节 }
+        '415': { description: 需要 application/json }
+        '503': { description: 依赖或审计不可用，事务不提交 }
+
+components:
+  schemas:
+    AccountSummary:
+      type: object
+      required: [id, login, display_name, email, phone, profile_version, enabled, super_admin, must_change_password, version, can_update, can_change_status, can_reset_password, can_assign_roles, may_manage_membership]
+      properties:
+        id: { type: string, format: uuid }
+        login: { type: string }
+        display_name: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        profile_version: { type: integer, format: int64 }
+        enabled: { type: boolean }
+        super_admin: { type: boolean }
+        must_change_password: { type: boolean }
+        version: { type: integer, format: int64 }
+        can_update: { type: boolean, description: 当前主体对该账号修改资料的瞬时提示。 }
+        can_change_status: { type: boolean, description: 当前主体对该账号启停的瞬时提示。 }
+        can_reset_password: { type: boolean, description: 当前主体对该账号重置密码的瞬时提示。 }
+        can_assign_roles: { type: boolean, description: 当前主体对启用且非自身、非超级管理员的目标分配角色的瞬时提示；实际操作仍重新授权。 }
+        may_manage_membership: { type: boolean, description: 组织管理的初步入口提示，不检查全部兼任组织或模块装配；实际读写重新授权。 }
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }

@@ -1,0 +1,94 @@
+:root {
+  --font-inter: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --radius: .75rem;
+  --background: #f5f6fa;
+  --foreground: #182238;
+  --card: #fff;
+  --brand-ink: #202124;
+  --primary: #0b57d0;
+  --primary-foreground: #fff;
+  --muted: #eceff6;
+  --muted-foreground: #536077;
+  --selected: #e8f0fe;
+  --selected-foreground: #184ea6;
+  --border: #dce1eb;
+  --input: #8591a5;
+  --ring: #0b57d0;
+  --destructive: #af303b;
+  --success: #21694a;
+  --warning: #855000;
+  --info: #2758af;
+  --chart-1: #3467d6;
+  --chart-2: #8060ba;
+  --chart-3: #1a847b;
+  --chart-4: #b66e30;
+  --chart-5: #ac4d81;
+  --hero-from: #e2edff;
+  --hero-to: #e6e0fb;
+  --hero-ink: #273a77;
+  --hero-muted: #4c5b84;
+  --art-violet: #755ace;
+  --art-blue: #427be6;
+  --art-highlight: #f2f3ff;
+  --preview-light: #e8ecf6;
+  --preview-dark: #293145;
+  --preview-paper: #fcfdff;
+  --preview-night: #363f55;
+  --preview-line: #bec9e3;
+  --preview-night-line: #69758d;
+  --preview-accent: #879ee0;
+}
+
+.dark {
+  --background: #111521;
+  --foreground: #e6eaf7;
+  --card: #1a2030;
+  --brand-ink: #edf0f4;
+  --primary: #a8c7fa;
+  --primary-foreground: #062e6f;
+  --muted: #272e42;
+  --muted-foreground: #b1bcd1;
+  --selected: #203956;
+  --selected-foreground: #c2dcff;
+  --border: #364055;
+  --input: #8592ad;
+  --ring: #a8c7fa;
+  --destructive: #ff9a9f;
+  --success: #8bdab4;
+  --warning: #efc580;
+  --info: #9fbeff;
+  --chart-1: #96b6ff;
+  --chart-2: #c3a6ff;
+  --chart-3: #80cec4;
+  --chart-4: #edb582;
+  --chart-5: #e8a1c9;
+  --hero-from: #242f51;
+  --hero-to: #363052;
+  --hero-ink: #e5ebff;
+  --hero-muted: #becbea;
+  --art-violet: #9582e9;
+  --art-blue: #608be2;
+  --art-highlight: #d2dcff;
+}
+
+:root, .dark {
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --accent: var(--selected);
+  --accent-foreground: var(--selected-foreground);
+  --success-foreground: var(--card);
+  --info-foreground: var(--card);
+  --warning-foreground: var(--card);
+  --sidebar: var(--card);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--selected);
+  --sidebar-accent-foreground: var(--selected-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+

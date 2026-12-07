@@ -1,0 +1,15 @@
+packages:
+  - packages/browser-session
+
+# Security fixes for transitive build/lint dependencies. Revisit when upstream
+# dependency ranges already resolve to the patched versions.
+overrides:
+  picomatch@4: 4.0.7
+  '@babel/core@7': 7.29.6
+  browserslist@4: 4.28.7
+  '@humanfs/node@0.16': 0.16.8
+  baseline-browser-mapping@2: 2.11.0
+  source-map-js@1: 1.2.2
+  zod@4: 4.6.6
+  minimatch: 11.0.10
+  cross-spawn@7: 7.1.1
