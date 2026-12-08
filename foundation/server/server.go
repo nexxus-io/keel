@@ -13,7 +13,8 @@ import (
 )
 
 type Options struct {
-	ShutdownTimeout time.Duration
+	ShutdownTimeout                        time.Duration
+	ReadTimeout, WriteTimeout, IdleTimeout time.Duration
 }
 
 // Serve owns listener. It starts the modules, serves HTTP, marks readiness
@@ -26,15 +27,33 @@ func Serve(ctx context.Context, listener net.Listener, h *host.Host, opts Option
 	if opts.ShutdownTimeout <= 0 {
 		opts.ShutdownTimeout = 15 * time.Second
 	}
+	if opts.ReadTimeout < 0 {
+		return errors.New("invalid HTTP timeout")
+	}
+	if opts.ReadTimeout == 0 {
+		opts.ReadTimeout = 15 * time.Second
+	}
+	if opts.WriteTimeout < 0 {
+		return errors.New("invalid HTTP timeout")
+	}
+	if opts.WriteTimeout == 0 {
+		opts.WriteTimeout = 15 * time.Second
+	}
+	if opts.IdleTimeout < 0 {
+		return errors.New("invalid HTTP timeout")
+	}
+	if opts.IdleTimeout == 0 {
+		opts.IdleTimeout = 60 * time.Second
+	}
 	if err := h.Start(ctx); err != nil {
 		return err
 	}
 	srv := &http.Server{
 		Handler:           http.NewCrossOriginProtection().Handler(h.Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		ReadTimeout:       opts.ReadTimeout,
+		WriteTimeout:      opts.WriteTimeout,
+		IdleTimeout:       opts.IdleTimeout,
 	}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(listener) }()

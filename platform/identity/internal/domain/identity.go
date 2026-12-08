@@ -9,6 +9,10 @@ import (
 var (
 	ErrAccountNotFound    = errors.New("account not found")
 	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrAccessExpired      = errors.New("access token expired")
+	ErrAccessRotated      = errors.New("access token rotated")
+	ErrRefreshReused      = errors.New("refresh token replayed")
+	ErrRefreshLimited     = errors.New("refresh temporarily limited")
 	ErrInvalidSession     = errors.New("invalid or expired session")
 )
 
@@ -33,7 +37,19 @@ type Principal struct {
 }
 
 type Session struct {
-	Principal   Principal
-	RefreshHash [32]byte
-	ExpiresAt   time.Time
+	Account               Account
+	Principal             Principal
+	RefreshHash           [32]byte
+	AccessHash            [32]byte
+	AccessTTL, RefreshTTL time.Duration
+	ExpiresAt             time.Time
+}
+
+type SessionInfo struct {
+	ID                string    `json:"id"`
+	Current           bool      `json:"current"`
+	CreatedAt         time.Time `json:"created_at"`
+	LastRefreshAt     time.Time `json:"last_refresh_at"`
+	RefreshExpiresAt  time.Time `json:"refresh_expires_at"`
+	AbsoluteExpiresAt time.Time `json:"absolute_expires_at"`
 }

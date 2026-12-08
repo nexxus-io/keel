@@ -4,7 +4,7 @@ go 1.26.4
 
 require (
 	github.com/gin-gonic/gin v1.12.0
-	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120801
+	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120802
 )
 
 require (

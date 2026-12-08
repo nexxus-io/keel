@@ -44,7 +44,7 @@ func (m *Module) withinAccountWrite(ctx context.Context, p identity.Principal, t
 	if err := m.Ready(ctx); err != nil {
 		return fmt.Errorf("authorization module unready: %w", err)
 	}
-	return pgx.BeginFunc(ctx, m.roles.pool, func(tx pgx.Tx) error {
+	return m.roles.policyHooks().Within(ctx, m.roles.pool, func(tx pgx.Tx, invalidate func() error) error {
 		actor, target, err := m.roles.identities.AccountPairInTransaction(ctx, tx, p, targetID)
 		if errors.Is(err, identity.ErrAccountNotFound) {
 			return ErrForbidden
@@ -82,7 +82,13 @@ func (m *Module) withinAccountWrite(ctx context.Context, p identity.Principal, t
 				return ErrAuditRequired
 			}
 		}
-		return guard.checkIdentity(ctx, tx)
+		if err := guard.checkIdentity(ctx, tx); err != nil {
+			return err
+		}
+		if d.policyChanged {
+			return invalidate()
+		}
+		return nil
 	})
 }
 
@@ -143,4 +149,10 @@ func (d *AccountStatusDecision) RecordStatus(ctx context.Context, enabled bool) 
 		}
 	}
 	return d.decision.recordSuccess(ctx, "user.status", action, "user", d.target.ID)
+}
+
+// RecordSessionRevocation records a user.status-authorized administrative
+// session revocation without including a credential in the audit payload.
+func (d *AccountStatusDecision) RecordSessionRevocation(ctx context.Context) error {
+	return d.decision.recordSuccess(ctx, "user.status", "user.sessions_revoked", "user", d.target.ID)
 }

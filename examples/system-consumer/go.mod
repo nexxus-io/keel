@@ -3,8 +3,8 @@ module example.invalid/keel-system-example
 go 1.26.4
 
 require (
-	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120801
-	github.com/nexxus-io/keel/platform v0.1.0-dev.2026120801
+	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120802
+	github.com/nexxus-io/keel/platform v0.1.0-dev.2026120802
 )
 
 require (
@@ -74,6 +74,7 @@ require (
 	github.com/tjfoc/gmsm v1.4.1 // indirect
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.1 // indirect
+	github.com/valkey-io/valkey-go v1.0.80 // indirect
 	go.mongodb.org/mongo-driver/v2 v2.5.0 // indirect
 	go.uber.org/atomic v1.7.0 // indirect
 	go.uber.org/multierr v1.6.0 // indirect

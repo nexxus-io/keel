@@ -22,8 +22,9 @@ type AssignmentGuard interface {
 }
 
 type AssignmentUnitOfWork struct {
-	pool  *pgxpool.Pool
-	guard AssignmentGuard
+	Policy PolicyHooks
+	pool   *pgxpool.Pool
+	guard  AssignmentGuard
 }
 
 func NewAssignmentUnitOfWork(pool *pgxpool.Pool, guard AssignmentGuard) (*AssignmentUnitOfWork, error) {
@@ -36,7 +37,7 @@ func (u *AssignmentUnitOfWork) WithinAssignments(ctx context.Context, fn func(ap
 	if fn == nil {
 		return errors.New("assignment callback is required")
 	}
-	return pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
+	return u.Policy.Within(ctx, u.pool, func(tx pgx.Tx, invalidate func() error) error {
 		if err := u.guard.Prepare(ctx, tx); err != nil {
 			return err
 		}
@@ -46,7 +47,10 @@ func (u *AssignmentUnitOfWork) WithinAssignments(ctx context.Context, fn func(ap
 		if err := u.guard.Revalidate(ctx, tx); err != nil {
 			return err
 		}
-		return fn(&assignmentTransaction{tx: tx, guard: u.guard})
+		if err := fn(&assignmentTransaction{tx: tx, guard: u.guard}); err != nil {
+			return err
+		}
+		return invalidate()
 	})
 }
 

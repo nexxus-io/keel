@@ -298,3 +298,20 @@ func (t passwordTransaction) ResetPassword(ctx context.Context, id string, versi
 func (t passwordTransaction) AuditPasswordReset(ctx context.Context) error {
 	return t.decision.Record(ctx)
 }
+
+// RevokeSessions uses the same target scope as account status changes. An
+// empty session ID revokes all of the account's existing sessions.
+func (m *Module) RevokeSessions(ctx context.Context, p identity.Principal, targetID, sid string) error {
+	if err := m.Ready(ctx); err != nil {
+		return err
+	}
+	return m.authorization.WithinAccountStatusWrite(ctx, p, targetID, func(tx authorization.SQLTransaction, d *authorization.AccountStatusDecision, target identity.TargetAccount) error {
+		if err := d.Require(ctx); err != nil {
+			return err
+		}
+		if err := m.identities.RevokeAccountSessionsInTransaction(ctx, tx, target, sid); err != nil {
+			return err
+		}
+		return d.RecordSessionRevocation(ctx)
+	})
+}

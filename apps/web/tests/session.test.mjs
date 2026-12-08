@@ -20,7 +20,7 @@ function environment() {
   let counter = 0
   const counts = { refresh: 0, replay: 0, password: 0, create: 0, upload: 0 }
   const state = { counts, failRefreshAfterRotation: false, suppressBroadcast: false, failCreateAfterCommit: false, failUploadAfterCommit: false }
-  function newToken(s) { const token = `header.${btoa(JSON.stringify({ sid: s.id, nonce: ++counter })).replaceAll('=', '')}.signature`; tokens.set(token, s); return token }
+  function newToken(s) { const token = `ka1.${s.id}.${++counter}`; tokens.set(token, s); return token }
   function response(status, data) { return new Response(data === undefined ? null : JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } }) }
   globalThis.fetch = async (path, options) => {
     await Promise.resolve()
@@ -32,7 +32,7 @@ function environment() {
       if (!account || account.password !== input.password) return response(401)
       const s = { id: `session-${++counter}`, account, active: true, expired: false, refresh: `refresh-${++counter}` }
       cookie = s.refresh; sessions.set(s.refresh, s)
-      return response(200, { access_token: newToken(s) })
+      return response(200, { access_token: newToken(s), session_id: s.id })
     }
     if (path.endsWith('/refresh')) {
       counts.refresh++
@@ -41,9 +41,11 @@ function environment() {
       if (s.refresh !== cookie) { counts.replay++; s.active = false; return response(401) }
       s.refresh = `refresh-${++counter}`; cookie = s.refresh; sessions.set(cookie, s); s.expired = false
       if (state.failRefreshAfterRotation) { state.failRefreshAfterRotation = false; throw new Error('lost response') }
-      return response(200, { access_token: newToken(s) })
+      return response(200, { access_token: newToken(s), session_id: s.id })
     }
-    if (!current || !current.active || current.expired) return response(401)
+    if (current?.expired) return response(401, {code: "access_token_expired"})
+    if (!current || !current.active) return response(401)
+    if (path.endsWith('/session')) return response(current === sessions.get(cookie) ? 204 : 401)
     if (path.endsWith('/me')) return response(200, { account_id: current.account.id, login: current.account.id === 'admin-id' ? 'admin' : 'other', super_admin: true, must_change_password: current.account.must })
     if (path.endsWith('/password')) {
       counts.password++
@@ -94,7 +96,7 @@ test('first login, wrong password, forced change and logout use real session tra
   const refreshBefore = state.counts.refresh
   await assert.rejects(s.changePassword('wrong-password', 'new-password-123'))
   assert.equal(state.counts.password, 1)
-  assert.equal(state.counts.refresh, refreshBefore + 1, 'one refresh confirms the browser session before the write')
+  assert.equal(state.counts.refresh, refreshBefore, 'writes confirm the session without rotating credentials')
   await s.changePassword('initial-password', 'new-password-123')
   assert.equal(s.getSnapshot().status, 'signed-out')
   await s.login('admin', 'new-password-123')
@@ -185,4 +187,17 @@ test('business writes are not automatically retried when the outcome is unknown'
   await assert.rejects(a.authorizedWrite('/api/v1/authorization/roles/id', 'POST', {}, new URLSearchParams('version=1')))
   await assert.rejects(a.authorizedWrite('/api/v1/authorization/roles/id', 'DELETE', undefined, new URLSearchParams('version=0')))
   assert.equal(state.counts.create, 1)
+})
+
+test('twenty expired requests share one refresh', async () => {
+  const { state, expireAll } = environment()
+  const a = await tab()
+  await a.initialize()
+  await a.login('admin', 'initial-password')
+  expireAll()
+  const before = state.counts.refresh
+  const result = await Promise.all(Array.from({length: 20},
+    () => a.authenticated('/api/v1/navigation')))
+  assert.ok(result.every(r => r.status === 200))
+  assert.equal(state.counts.refresh, before + 1)
 })

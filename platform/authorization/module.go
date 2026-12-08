@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -31,8 +33,10 @@ type Service interface {
 // Module is single-use and exposes no HTTP routes. The composition root must
 // inject the same identity instance into the host and this module.
 type Module struct {
-	roles *Roles
-	state atomic.Uint32
+	roles        *Roles
+	state        atomic.Uint32
+	stopRecovery context.CancelFunc
+	recoveryDone chan struct{}
 }
 
 func NewModule(pool *pgxpool.Pool, identities *identity.Runtime, definitions []PermissionDefinition) (*Module, error) {
@@ -65,6 +69,10 @@ func (m *Module) Start(ctx context.Context) error {
 		m.state.Store(2)
 		return err
 	}
+	if err := m.RecoverPolicy(ctx); err != nil {
+		m.state.Store(2)
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		m.state.Store(2)
 		return err
@@ -72,11 +80,47 @@ func (m *Module) Start(ctx context.Context) error {
 	if !m.state.CompareAndSwap(3, 1) {
 		return ErrModuleUnavailable
 	}
+	if policy := m.roles.identities.PolicyState(); policy != nil {
+		loop, cancel := context.WithCancel(context.Background())
+		m.stopRecovery = cancel
+		m.recoveryDone = make(chan struct{})
+		go m.recoverUntilStopped(loop, policy)
+	}
 	return nil
 }
-func (m *Module) Stop(context.Context) error {
+func (m *Module) recoverUntilStopped(ctx context.Context, policy identity.PolicyState) {
+	defer close(m.recoveryDone)
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			recovery, cancel := context.WithTimeout(ctx, 4*time.Second)
+			needed, err := policy.NeedsPolicyRecovery(recovery)
+			if err == nil && needed {
+				if err = m.RecoverPolicy(recovery); err != nil && ctx.Err() == nil {
+					slog.Warn("authorization recovery unavailable")
+				} else if err == nil {
+					slog.Info("authorization policy recovered")
+				}
+			}
+			cancel()
+		}
+	}
+}
+func (m *Module) Stop(ctx context.Context) error {
 	if m != nil {
 		m.state.Store(2)
+		if m.stopRecovery != nil {
+			m.stopRecovery()
+			select {
+			case <-m.recoveryDone:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 	}
 	return nil
 }

@@ -22,6 +22,9 @@ var initialMigration string
 //go:embed 002_assignment_versions.sql
 var assignmentMigration string
 
+//go:embed 003_resource_transactions.sql
+var resourceTransactionsMigration string
+
 const migrationLockID int64 = pglocks.AuthorizationMigration
 
 // RoleLockID serializes all role changes, assignment changes and authorization
@@ -48,8 +51,9 @@ type Guard interface {
 }
 
 type UnitOfWork struct {
-	pool  *pgxpool.Pool
-	guard Guard
+	Policy PolicyHooks
+	pool   *pgxpool.Pool
+	guard  Guard
 }
 
 func New(pool *pgxpool.Pool, guard Guard) (*UnitOfWork, error) {
@@ -86,14 +90,14 @@ func Check(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 func migrations(pool *pgxpool.Pool) (*migrate.Runner, error) {
-	return migrate.New(pool, "authorization", migrationLockID, []migrate.Migration{{Version: 1, SQL: initialMigration}, {Version: 2, SQL: assignmentMigration}})
+	return migrate.New(pool, "authorization", migrationLockID, []migrate.Migration{{Version: 1, SQL: initialMigration}, {Version: 2, SQL: assignmentMigration}, {Version: 3, SQL: resourceTransactionsMigration}})
 }
 
 func (u *UnitOfWork) Within(ctx context.Context, fn func(application.Transaction) error) error {
 	if fn == nil {
 		return errors.New("authorization transaction callback is required")
 	}
-	return pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
+	return u.Policy.Within(ctx, u.pool, func(tx pgx.Tx, invalidate func() error) error {
 		if err := u.guard.Prepare(ctx, tx); err != nil {
 			return err
 		}
@@ -103,7 +107,10 @@ func (u *UnitOfWork) Within(ctx context.Context, fn func(application.Transaction
 		if err := u.guard.Revalidate(ctx, tx); err != nil {
 			return err
 		}
-		return fn(&transaction{tx: tx, guard: u.guard})
+		if err := fn(&transaction{tx: tx, guard: u.guard}); err != nil {
+			return err
+		}
+		return invalidate()
 	})
 }
 

@@ -17,5 +17,9 @@ func (r *Runtime) SetAccountEnabledInTransaction(ctx context.Context, tx Account
 	if r == nil || r.service == nil || tx == nil || target == "" || version < 0 {
 		return errors.New("identity status dependencies are invalid")
 	}
-	return identitystore.SetAccountEnabled(ctx, tx, target, version, enabled)
+	err := identitystore.SetAccountEnabled(ctx, tx, target, version, enabled)
+	if err == nil && r.cache != nil {
+		return r.cache.InvalidateAccount(ctx, target, version)
+	}
+	return err
 }

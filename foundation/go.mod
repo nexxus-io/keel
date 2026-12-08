@@ -6,6 +6,7 @@ require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6
+	github.com/valkey-io/valkey-go v1.0.80
 )
 
 require (

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nexxus-io/keel/foundation/migrate"
 	"github.com/nexxus-io/keel/platform/identity/internal/domain"
+	"github.com/nexxus-io/keel/platform/identity/internal/infrastructure/sessioncache"
 	"github.com/nexxus-io/keel/platform/internal/pglocks"
 )
 
@@ -28,7 +29,15 @@ var accountProfilesMigration string
 //go:embed 004_session_expiry_index.sql
 var sessionExpiryIndexMigration string
 
-type Store struct{ pool *pgxpool.Pool }
+//go:embed 005_cache_session_fences.sql
+var sessionFenceMigration string
+
+type Store struct {
+	pool  *pgxpool.Pool
+	cache *sessioncache.Cache
+}
+
+func (s *Store) WithCache(cache *sessioncache.Cache) { s.cache = cache }
 
 func New(pool *pgxpool.Pool) (*Store, error) {
 	if pool == nil {
@@ -38,6 +47,11 @@ func New(pool *pgxpool.Pool) (*Store, error) {
 }
 
 func (s *Store) Check(ctx context.Context) error {
+	if s.cache != nil {
+		if err := s.cache.Check(ctx); err != nil {
+			return err
+		}
+	}
 	var exists bool
 	err := s.pool.QueryRow(ctx, `SELECT to_regclass('identity.accounts') IS NOT NULL AND to_regclass('identity.sessions') IS NOT NULL AND to_regclass('identity.used_refresh_tokens') IS NOT NULL AND to_regclass('identity.schema_migrations') IS NOT NULL`).Scan(&exists)
 	if err != nil {
@@ -65,7 +79,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 func (s *Store) migrations() (*migrate.Runner, error) {
 	// Retain the existing lock ID and migration bytes for compatibility with
 	// databases already initialized by earlier development snapshots.
-	return migrate.New(s.pool, "identity", pglocks.IdentityMigration, []migrate.Migration{{Version: 1, SQL: initialMigration}, {Version: 2, SQL: refreshHistoryMigration}, {Version: 3, SQL: accountProfilesMigration}, {Version: 4, SQL: sessionExpiryIndexMigration}})
+	return migrate.New(s.pool, "identity", pglocks.IdentityMigration, []migrate.Migration{{Version: 1, SQL: initialMigration}, {Version: 2, SQL: refreshHistoryMigration}, {Version: 3, SQL: accountProfilesMigration}, {Version: 4, SQL: sessionExpiryIndexMigration}, {Version: 5, SQL: sessionFenceMigration}})
 }
 
 func (s *Store) FindAccount(ctx context.Context, login string) (domain.Account, error) {
@@ -95,7 +109,12 @@ func (s *Store) RecordFailedLogin(ctx context.Context, accountID string) error {
 }
 
 func (s *Store) CreateSession(ctx context.Context, session domain.Session) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	_, err := s.CreateDistributed(ctx, session)
+	return err
+}
+func (s *Store) CreateDistributed(ctx context.Context, session domain.Session) (domain.Session, error) {
+	result := session
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var enabled, locked bool
 		var version int64
 		err := tx.QueryRow(ctx, `SELECT enabled,version,COALESCE(locked_until>statement_timestamp(),false) FROM identity.accounts WHERE id=$1 FOR UPDATE`, session.Principal.AccountID).Scan(&enabled, &version, &locked)
@@ -111,9 +130,17 @@ func (s *Store) CreateSession(ctx context.Context, session domain.Session) error
 		if _, err := tx.Exec(ctx, `UPDATE identity.accounts SET failed_attempts=0,locked_until=NULL WHERE id=$1`, session.Principal.AccountID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO identity.sessions(id,account_id,account_version,refresh_hash,expires_at) VALUES($1,$2,$3,$4,$5)`, session.Principal.SessionID, session.Principal.AccountID, session.Principal.AccountVersion, session.RefreshHash[:], session.ExpiresAt)
+		var digest []byte
+		if s.cache == nil {
+			digest = session.RefreshHash[:]
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO identity.sessions(id,account_id,account_version,refresh_hash,expires_at) VALUES($1,$2,$3,$4,$5)`, session.Principal.SessionID, session.Principal.AccountID, session.Principal.AccountVersion, digest, session.ExpiresAt)
+		if err == nil && s.cache != nil {
+			result, err = s.cache.Create(ctx, session)
+		}
 		return err
 	})
+	return result, err
 }
 
 // RotateSession records consumed token hashes. Reuse of any historical token
@@ -203,8 +230,11 @@ func (s *Store) RotateSession(ctx context.Context, previous, next [32]byte, now 
 }
 
 func (s *Store) SessionActive(ctx context.Context, p domain.Principal, now time.Time) (bool, error) {
+	if s.cache != nil {
+		return s.cache.Active(ctx, p)
+	}
 	var active bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM identity.sessions s JOIN identity.accounts a ON a.id=s.account_id WHERE s.id=$1 AND s.account_id=$2 AND s.account_version=$3 AND a.version=$3 AND a.enabled AND s.revoked_at IS NULL AND s.expires_at>$4)`, p.SessionID, p.AccountID, p.AccountVersion, now).Scan(&active)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM identity.sessions s JOIN identity.accounts a ON a.id=s.account_id WHERE s.id=$1 AND s.account_id=$2 AND s.account_version=$3 AND s.refresh_hash IS NOT NULL AND a.version=$3 AND a.enabled AND s.revoked_at IS NULL AND s.expires_at>$4)`, p.SessionID, p.AccountID, p.AccountVersion, now).Scan(&active)
 	return active, err
 }
 
@@ -295,8 +325,13 @@ func AccountPairInTransaction(ctx context.Context, tx pgx.Tx, p domain.Principal
 }
 
 func (s *Store) RevokeSession(ctx context.Context, p domain.Principal) error {
-	_, err := s.pool.Exec(ctx, `UPDATE identity.sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND account_id=$2 AND account_version=$3`, p.SessionID, p.AccountID, p.AccountVersion)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE identity.sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE id=$1 AND account_id=$2 AND account_version=$3`, p.SessionID, p.AccountID, p.AccountVersion)
+		if err != nil || s.cache == nil {
+			return err
+		}
+		return s.cache.Revoke(ctx, p)
+	})
 }
 
 func (s *Store) ChangePassword(ctx context.Context, p domain.Principal, oldHash, newHash string) error {
@@ -314,6 +349,15 @@ func (s *Store) ChangePassword(ctx context.Context, p domain.Principal, oldHash,
 		if _, err = AccountInTransaction(ctx, tx, p); err != nil {
 			return err
 		}
+		if s.cache != nil {
+			active, err := s.cache.Active(ctx, p)
+			if err != nil {
+				return err
+			}
+			if !active {
+				return domain.ErrInvalidSession
+			}
+		}
 		// Authentication may have expired while waiting for row locks.
 		if p.AccessExpiresAt.IsZero() || !p.AccessExpiresAt.After(time.Now()) {
 			return domain.ErrInvalidSession
@@ -326,6 +370,9 @@ func (s *Store) ChangePassword(ctx context.Context, p domain.Principal, oldHash,
 			return domain.ErrInvalidSession
 		}
 		_, err = tx.Exec(ctx, `UPDATE identity.sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE account_id=$1`, p.AccountID)
+		if err == nil && s.cache != nil {
+			return s.cache.InvalidateAccount(ctx, p.AccountID, p.AccountVersion)
+		}
 		return err
 	})
 }
@@ -340,6 +387,11 @@ func (s *Store) CreateInitialAccount(ctx context.Context, id, login, passwordHas
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, pglocks.IdentityBootstrap); err != nil {
 			return err
 		}
+		// Serialize with ordinary account inserts as well as other bootstraps.
+		if _, err := tx.Exec(ctx, `LOCK TABLE identity.accounts IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity.accounts)`).Scan(&exists); err != nil {
 			return err

@@ -45,13 +45,14 @@ type Target struct{ OwnerID, OrganizationID string }
 // Decision is scoped to one transaction and is not safe for concurrent use.
 // Callers must authorize each affected object and audit the actual operation.
 type Decision struct {
-	module   *Module
-	guard    *roleGuard
-	tx       pgx.Tx
-	approved map[string]int
-	audited  int
-	failure  error
-	closed   bool
+	module        *Module
+	guard         *roleGuard
+	tx            pgx.Tx
+	approved      map[string]int
+	audited       int
+	policyChanged bool
+	failure       error
+	closed        bool
 }
 
 // WithinResourceWrite starts a same-database transaction. Identity, hierarchy
@@ -67,35 +68,48 @@ func (m *Module) WithinResourceWrite(ctx context.Context, principal identity.Pri
 	if err := m.Ready(ctx); err != nil {
 		return fmt.Errorf("authorization module unready: %w", err)
 	}
+	return m.roles.policyHooks().Within(ctx, m.roles.pool, func(tx pgx.Tx, invalidate func() error) error {
+		return m.withinResourceTransaction(ctx, tx, principal, fn, invalidate)
+	})
+}
+
+// withinResourceTransaction owns authorization and audit validation, while
+// its caller owns transaction lifetime. It is deliberately private until a
+// recoverable multi-database coordinator can uphold the same contract.
+func (m *Module) withinResourceTransaction(ctx context.Context, tx pgx.Tx, principal identity.Principal, fn func(SQLTransaction, *Decision) error, invalidate func() error) error {
 	guard := &roleGuard{identities: m.roles.identities, principal: principal, catalogue: m.roles.catalogue}
-	return pgx.BeginFunc(ctx, m.roles.pool, func(tx pgx.Tx) error {
-		if err := guard.Prepare(ctx, tx); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, authpg.RoleLockID); err != nil {
-			return err
-		}
-		if err := guard.Revalidate(ctx, tx); err != nil {
-			return err
-		}
-		decision := &Decision{module: m, guard: guard, tx: tx, approved: map[string]int{}}
-		defer func() { decision.closed = true }()
-		if err := fn(&sqlView{tx: tx}, decision); err != nil {
-			return err
-		}
-		if decision.failure != nil {
-			return decision.failure
-		}
-		if decision.audited == 0 {
+	if err := guard.Prepare(ctx, tx); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, authpg.RoleLockID); err != nil {
+		return err
+	}
+	if err := guard.Revalidate(ctx, tx); err != nil {
+		return err
+	}
+	decision := &Decision{module: m, guard: guard, tx: tx, approved: map[string]int{}}
+	defer func() { decision.closed = true }()
+	if err := fn(&sqlView{tx: tx}, decision); err != nil {
+		return err
+	}
+	if decision.failure != nil {
+		return decision.failure
+	}
+	if decision.audited == 0 {
+		return ErrAuditRequired
+	}
+	for _, pending := range decision.approved {
+		if pending != 0 {
 			return ErrAuditRequired
 		}
-		for _, pending := range decision.approved {
-			if pending != 0 {
-				return ErrAuditRequired
-			}
-		}
-		return guard.checkIdentity(ctx, tx)
-	})
+	}
+	if err := guard.checkIdentity(ctx, tx); err != nil {
+		return err
+	}
+	if decision.policyChanged && invalidate != nil {
+		return invalidate()
+	}
+	return nil
 }
 
 // Require checks one registered action against one trusted resource target.
@@ -535,6 +549,12 @@ func (d *Decision) recordSuccess(ctx context.Context, permission, action, kind, 
 	}
 	d.approved[permission]--
 	d.audited++
+	switch permission {
+	case "org.create", "org.update", "org.move", "user.status", "user.reset_password":
+		d.policyChanged = true
+	case "user.membership":
+		d.policyChanged = action == "user.membership_replace"
+	}
 	return nil
 }
 func (d *Decision) check(ctx context.Context, action string) error {

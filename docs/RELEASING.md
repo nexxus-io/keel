@@ -7,7 +7,7 @@ the same commit and attaches artifacts to the GitHub Release.
 
 ## 1. Prepare a candidate
 
-The current candidate is `v0.1.0-dev.2026120801`; the npm version omits
+The current candidate is `v0.1.0-dev.2026120802`; the npm version omits
 the leading v. Set all Go requirements, example requirements, Web package
 version and its keelCompatibility fields together; keep prior published
 versions immutable. Rebuild the local candidate proxy and refresh Go
@@ -42,8 +42,8 @@ After reviewing the candidate, commit and push the source branch, then
 verify the CI workflow passes. Push **one** root tag:
 
 ```sh
-git tag -a v0.1.0-dev.2026120801 -m "Keel v0.1.0-dev.2026120801"
-git push origin v0.1.0-dev.2026120801
+git tag -a v0.1.0-dev.2026120802 -m "Keel v0.1.0-dev.2026120802"
+git push origin v0.1.0-dev.2026120802
 ```
 
 The Release workflow reruns CI, validates the tag against the version
@@ -72,7 +72,7 @@ workflow filename `npm-publish.yml`, no environment, and allow `npm publish`.
 Do not grant separate dist-tag access or configure a long-lived publish token.
 After the GitHub Release succeeds, select **Actions → Publish web package to
 npm → Run workflow**, choose the latest workflow revision on the default branch (master
-for the current release), and enter `v0.1.0-dev.2026120801` in the tag input.
+for the current release), and enter `v0.1.0-dev.2026120802` in the tag input.
 The workflow downloads the selected release, verifies checksums and package
 manifest, and uses OIDC to publish that exact tarball. Pre-releases use the
 next dist-tag; stable versions use latest. A new trusted publisher must

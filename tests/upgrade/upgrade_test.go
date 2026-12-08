@@ -187,10 +187,10 @@ func writeModule(t *testing.T, proxy, source, modulePath, version, simRoot strin
 			permissionChanged = true
 		}
 		if upgraded && filepath.ToSlash(rel) == "authorization/internal/infrastructure/postgres/store.go" {
-			oldEmbed := []byte("var assignmentMigration string")
-			newEmbed := []byte("var assignmentMigration string\n\n//go:embed 003_simulated_preview.sql\nvar simulatedPreviewMigration string")
-			oldList := []byte("{Version: 2, SQL: assignmentMigration}})")
-			newList := []byte("{Version: 2, SQL: assignmentMigration}, {Version: 3, SQL: simulatedPreviewMigration}})")
+			oldEmbed := []byte("var resourceTransactionsMigration string")
+			newEmbed := []byte("var resourceTransactionsMigration string\n\n//go:embed 004_simulated_preview.sql\nvar simulatedPreviewMigration string")
+			oldList := []byte("{Version: 3, SQL: resourceTransactionsMigration}})")
+			newList := []byte("{Version: 3, SQL: resourceTransactionsMigration}, {Version: 4, SQL: simulatedPreviewMigration}})")
 			if !bytes.Contains(data, oldEmbed) || !bytes.Contains(data, oldList) {
 				return fmt.Errorf("synthetic migration insertion point not found")
 			}
@@ -212,10 +212,10 @@ func writeModule(t *testing.T, proxy, source, modulePath, version, simRoot strin
 		t.Fatal(err)
 	}
 	if upgraded {
-		if _, err := os.Stat(filepath.Join(source, "authorization/internal/infrastructure/postgres/003_simulated_preview.sql")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(source, "authorization/internal/infrastructure/postgres/004_simulated_preview.sql")); !os.IsNotExist(err) {
 			t.Fatal("synthetic migration collides with source")
 		}
-		w, err := zw.Create(modulePath + "@" + version + "/authorization/internal/infrastructure/postgres/003_simulated_preview.sql")
+		w, err := zw.Create(modulePath + "@" + version + "/authorization/internal/infrastructure/postgres/004_simulated_preview.sql")
 		if err != nil {
 			t.Fatal(err)
 		}

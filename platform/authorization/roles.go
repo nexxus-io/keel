@@ -118,7 +118,7 @@ func newCatalogue(definitions []PermissionDefinition) (*domain.Catalogue, error)
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error { return authpg.Migrate(ctx, pool) }
 func Check(ctx context.Context, pool *pgxpool.Pool) error   { return authpg.Check(ctx, pool) }
 
-func (r *Roles) service(p identity.Principal) (*application.Roles, application.Actor, error) {
+func (r *Roles) service(p identity.Principal, mutating bool) (*application.Roles, application.Actor, error) {
 	if r == nil || r.pool == nil || r.identities == nil || r.catalogue == nil {
 		return nil, application.Actor{}, errors.New("authorization is not initialized")
 	}
@@ -127,11 +127,14 @@ func (r *Roles) service(p identity.Principal) (*application.Roles, application.A
 	if err != nil {
 		return nil, application.Actor{}, err
 	}
+	if mutating {
+		uow.Policy = r.policyHooks()
+	}
 	service, err := application.NewRoles(uow, uuidGenerator{}, r.catalogue)
 	return service, application.Actor{AccountID: p.AccountID(), SessionID: p.SessionID(), AccountVersion: p.AccountVersion()}, err
 }
 
-func (r *Roles) assignments(p identity.Principal, target string) (*application.Assignments, application.Actor, error) {
+func (r *Roles) assignments(p identity.Principal, target string, mutating bool) (*application.Assignments, application.Actor, error) {
 	if r == nil || r.pool == nil || r.identities == nil || r.catalogue == nil {
 		return nil, application.Actor{}, errors.New("authorization is not initialized")
 	}
@@ -140,12 +143,15 @@ func (r *Roles) assignments(p identity.Principal, target string) (*application.A
 	if err != nil {
 		return nil, application.Actor{}, err
 	}
+	if mutating {
+		uow.Policy = r.policyHooks()
+	}
 	service, err := application.NewAssignments(uow, r.catalogue)
 	return service, application.Actor{AccountID: p.AccountID(), SessionID: p.SessionID(), AccountVersion: p.AccountVersion()}, err
 }
 
 func (r *Roles) GetAssignments(ctx context.Context, p identity.Principal, target string) (AssignmentSet, error) {
-	svc, actor, err := r.assignments(p, target)
+	svc, actor, err := r.assignments(p, target, false)
 	if err != nil {
 		return AssignmentSet{}, err
 	}
@@ -157,7 +163,7 @@ func (r *Roles) GetAssignments(ctx context.Context, p identity.Principal, target
 }
 
 func (r *Roles) ReplaceAssignments(ctx context.Context, p identity.Principal, target string, expected int64, ids []string) (AssignmentSet, error) {
-	svc, actor, err := r.assignments(p, target)
+	svc, actor, err := r.assignments(p, target, true)
 	if err != nil {
 		return AssignmentSet{}, err
 	}
@@ -170,7 +176,7 @@ func (r *Roles) ReplaceAssignments(ctx context.Context, p identity.Principal, ta
 }
 
 func (r *Roles) Create(ctx context.Context, p identity.Principal, input RoleInput) (Role, error) {
-	svc, actor, err := r.service(p)
+	svc, actor, err := r.service(p, true)
 	if err != nil {
 		return Role{}, err
 	}
@@ -188,7 +194,7 @@ func (r *Roles) Create(ctx context.Context, p identity.Principal, input RoleInpu
 // List returns roles the caller has role.read and authority to manage. Pages
 // are ordered by role ID; an empty NextAfter means no further visible roles.
 func (r *Roles) List(ctx context.Context, p identity.Principal, query RoleQuery) (RolePage, error) {
-	svc, actor, err := r.service(p)
+	svc, actor, err := r.service(p, false)
 	if err != nil {
 		return RolePage{}, err
 	}
@@ -210,7 +216,7 @@ func (r *Roles) List(ctx context.Context, p identity.Principal, query RoleQuery)
 	return result, nil
 }
 func (r *Roles) Revise(ctx context.Context, p identity.Principal, id string, version int64, input RoleInput) (Role, error) {
-	svc, actor, err := r.service(p)
+	svc, actor, err := r.service(p, true)
 	if err != nil {
 		return Role{}, err
 	}
@@ -225,7 +231,7 @@ func (r *Roles) Revise(ctx context.Context, p identity.Principal, id string, ver
 	return exportRole(role), nil
 }
 func (r *Roles) SetEnabled(ctx context.Context, p identity.Principal, id string, version int64, enabled bool) (Role, error) {
-	svc, actor, err := r.service(p)
+	svc, actor, err := r.service(p, true)
 	if err != nil {
 		return Role{}, err
 	}
@@ -236,7 +242,7 @@ func (r *Roles) SetEnabled(ctx context.Context, p identity.Principal, id string,
 	return exportRole(role), nil
 }
 func (r *Roles) Delete(ctx context.Context, p identity.Principal, id string, version int64) error {
-	svc, actor, err := r.service(p)
+	svc, actor, err := r.service(p, true)
 	if err != nil {
 		return err
 	}

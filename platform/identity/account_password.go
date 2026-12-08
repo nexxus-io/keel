@@ -43,5 +43,9 @@ func (r *Runtime) ResetPasswordInTransaction(ctx context.Context, tx AccountExec
 	if r == nil || r.service == nil || tx == nil || target == "" || version < 0 || prepared == nil || prepared.origin != r || prepared.hash == "" {
 		return domain.ErrInvalidAccountInput
 	}
-	return identitystore.ResetAccountPassword(ctx, tx, target, version, prepared.hash)
+	err := identitystore.ResetAccountPassword(ctx, tx, target, version, prepared.hash)
+	if err == nil && r.cache != nil {
+		return r.cache.InvalidateAccount(ctx, target, version)
+	}
+	return err
 }

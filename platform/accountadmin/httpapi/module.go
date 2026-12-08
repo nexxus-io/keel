@@ -4,6 +4,8 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"github.com/gin-gonic/gin"
+	"net/http"
 
 	"github.com/nexxus-io/keel/foundation/module"
 	"github.com/nexxus-io/keel/platform/accountadmin"
@@ -36,7 +38,41 @@ func (*Module) Stop(context.Context) error  { return nil }
 func (m *Module) DependencyBindings() []module.Module {
 	return []module.Module{m.ids.Module(), m.accounts}
 }
-func (m *Module) RegisterRoutes(r module.Router) error { return m.handler.Register(r) }
+func (m *Module) RegisterRoutes(r module.Router) error {
+	if err := m.handler.Register(r); err != nil {
+		return err
+	}
+	if m.ids.PolicyState() == nil {
+		return nil
+	}
+	if err := r.Handle(http.MethodDelete, "/:id/sessions", m.ids.Middleware(), m.revokeSessions); err != nil {
+		return err
+	}
+	return r.Handle(http.MethodDelete, "/:id/sessions/:sid", m.ids.Middleware(), m.revokeSessions)
+}
+func (m *Module) revokeSessions(c *gin.Context) {
+	if values := c.Request.Header.Values("X-Keel-Request"); len(values) != 1 || values[0] != "1" {
+		c.JSON(403, gin.H{"code": "csrf_rejected"})
+		return
+	}
+	ctx := c.Request.Context()
+	p, err := m.ids.CurrentPrincipal(ctx)
+	if err == nil {
+		err = m.accounts.RevokeSessions(ctx, p, c.Param("id"), c.Param("sid"))
+	}
+	switch {
+	case errors.Is(err, authorization.ErrForbidden):
+		c.JSON(403, gin.H{"code": "forbidden"})
+	case errors.Is(err, authorization.ErrInvalidTarget) || errors.Is(err, identity.ErrInvalidAccountInput):
+		c.JSON(400, gin.H{"code": "invalid_input"})
+	case errors.Is(err, identity.ErrInvalidSession):
+		c.JSON(401, gin.H{"code": "unauthenticated"})
+	case err != nil:
+		c.JSON(503, gin.H{"code": "identity_unavailable"})
+	default:
+		c.Status(204)
+	}
+}
 
 type authenticator struct {
 	ids      *identity.Runtime

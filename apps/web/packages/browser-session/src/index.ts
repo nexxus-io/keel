@@ -27,6 +27,8 @@ export class WriteOutcomeUnknown extends Error {
 
 let snapshot: Snapshot = { status: "loading" };
 let accessToken = "";
+let sessionID = "";
+let waiting = 0;
 let generation = 0;
 let initial: Promise<void> | undefined;
 const listeners = new Set<() => void>();
@@ -48,12 +50,23 @@ function publish(next: Snapshot) {
 function clear(message?: string) {
   generation++;
   accessToken = "";
+  sessionID = "";
   publish({ status: "signed-out", message });
 }
 
 channel?.addEventListener("message", (event: MessageEvent<unknown>) => {
-  if (event.data === "session-changed")
+  const data = event.data;
+  if (data === "session-changed") {
     clear("其他标签页的登录状态已变化，请重新登录。");
+  } else if (
+    data && typeof data === "object" && "kind" in data &&
+    data.kind === "refreshed" && "sid" in data && data.sid === sessionID &&
+    "previous" in data && data.previous === accessToken &&
+    "access" in data && typeof data.access === "string" &&
+    snapshot.status === "ready"
+  ) {
+    accessToken = data.access;
+  }
 });
 
 function coordinate<T>(work: () => Promise<T>): Promise<T> {
@@ -62,11 +75,14 @@ function coordinate<T>(work: () => Promise<T>): Promise<T> {
       "浏览器无法安全协调多标签页会话，请使用支持 Web Locks 的浏览器并通过 HTTPS 访问。",
     );
   }
+  if (waiting >= 64)
+    return Promise.reject(new SessionError("等待认证的请求过多，请稍后重试。"));
+  waiting++;
   return navigator.locks.request(
     "keel-session-v1",
-    { mode: "exclusive" },
+    { mode: "exclusive", signal: AbortSignal.timeout(15000) },
     work,
-  );
+  ).finally(() => { waiting--; });
 }
 
 async function request(
@@ -74,7 +90,9 @@ async function request(
   method: string,
   body?: unknown,
   token?: string,
+  signal?: AbortSignal,
 ): Promise<Response> {
+  signal?.throwIfAborted();
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["X-Keel-Request"] = "1";
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -86,14 +104,14 @@ async function request(
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
       cache: "no-store",
-      signal: AbortSignal.timeout(15000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
     });
   } catch {
     throw new SessionError("无法连接服务，请检查网络或稍后重试。");
   }
 }
 
-async function tokenFrom(response: Response): Promise<string> {
+async function tokenFrom(response: Response): Promise<{token: string; sid: string}> {
   if (!response.ok)
     throw new SessionError(
       response.status === 401
@@ -110,31 +128,16 @@ async function tokenFrom(response: Response): Promise<string> {
     !data.access_token
   )
     throw new SessionError("身份服务响应无效。");
-  if (!tokenSession(data.access_token))
+  if (!("session_id" in data) || typeof data.session_id !== "string" || !data.session_id)
     throw new SessionError("身份服务响应无效。");
-  return data.access_token;
+  return { token: data.access_token, sid: data.session_id };
 }
 
-// The server authenticates this token. The claim is used only to compare two
-// tokens issued by that server, never as a substitute for authorization.
-function tokenSession(token: string): string | undefined {
-  try {
-    const encoded = token.split(".")[1];
-    if (!encoded) return undefined;
-    const payload: unknown = JSON.parse(
-      atob(encoded.replace(/-/g, "+").replace(/_/g, "/")),
-    );
-    if (
-      payload &&
-      typeof payload === "object" &&
-      "sid" in payload &&
-      typeof payload.sid === "string" &&
-      payload.sid
-    )
-      return payload.sid;
-  } catch {
-    /* malformed token */
-  }
+async function refreshable(response: Response): Promise<boolean> {
+  if (response.status !== 401) return false;
+  const body: unknown = await response.clone().json().catch(() => null);
+  return !!body && typeof body === "object" && "code" in body &&
+    (body.code === "access_token_expired" || body.code === "access_token_rotated");
 }
 
 async function accountFor(token: string): Promise<Account> {
@@ -170,11 +173,12 @@ async function refreshUnlocked(
   expectedSession?: string,
 ): Promise<void> {
   const before = generation;
-  let token: string;
+  const previous = accessToken;
+  let credential: {token: string; sid: string};
   let account: Account;
   try {
-    token = await tokenFrom(await request("/api/v1/auth/refresh", "POST"));
-    account = await accountFor(token);
+    credential = await tokenFrom(await request("/api/v1/auth/refresh", "POST"));
+    account = await accountFor(credential.token);
   } catch (error) {
     // The cookie may have rotated even if its response was lost. Other tabs
     // must not automatically reuse a possibly stale single-use token.
@@ -184,13 +188,16 @@ async function refreshUnlocked(
   if (
     before !== generation ||
     (expectedAccount && expectedAccount !== account.account_id) ||
-    (expectedSession && expectedSession !== tokenSession(token))
+    (expectedSession && expectedSession !== credential.sid)
   ) {
     clear("其他标签页的登录状态已变化，请重新登录。");
     throw new SessionError("其他标签页的登录状态已变化，请重新登录。", 401);
   }
-  accessToken = token;
+  accessToken = credential.token;
+  sessionID = credential.sid;
   publish({ status: "ready", account });
+  if (previous && expectedSession === sessionID)
+    channel?.postMessage({kind:"refreshed",sid:sessionID,previous,access:accessToken});
 }
 
 function failureMessage(error: unknown): string {
@@ -226,24 +233,31 @@ async function login(loginName: string, password: string): Promise<void> {
     if (response.status === 401)
       throw new SessionError("账号或密码不正确，或账号暂不可用。", 401);
     if (response.ok) channel?.postMessage("session-changed");
-    const token = await tokenFrom(response);
-    const account = await accountFor(token);
+    const credential = await tokenFrom(response);
+    const account = await accountFor(credential.token);
     if (before !== generation)
       throw new SessionError("登录状态已变化，请重试。");
-    accessToken = token;
+    accessToken = credential.token;
+    sessionID = credential.sid;
     publish({ status: "ready", account });
   });
 }
 
-async function authenticated(path: string): Promise<Response> {
+async function authenticated(path: string, signal?: AbortSignal): Promise<Response> {
   if (snapshot.status !== "ready" || !accessToken)
     throw new SessionError("请先登录。", 401);
   const accountID = snapshot.account.account_id;
   const before = generation;
   const usedToken = accessToken;
-  let response = await request(path, "GET", undefined, usedToken);
-  if (response.status !== 401) return response;
+  const expectedSession = sessionID;
+  let response = await request(path, "GET", undefined, usedToken, signal);
+  if (!(await refreshable(response))) {
+    if (response.status === 401 && generation === before && accessToken === usedToken)
+      clear("登录已失效，请重新登录。");
+    return response;
+  }
   await coordinate(async () => {
+    signal?.throwIfAborted();
     if (
       generation !== before ||
       snapshot.status !== "ready" ||
@@ -251,9 +265,9 @@ async function authenticated(path: string): Promise<Response> {
     )
       throw new SessionError("登录状态已变化，请重新登录。", 401);
     if (accessToken === usedToken)
-      await refreshUnlocked(accountID, tokenSession(usedToken));
+      await refreshUnlocked(accountID, expectedSession);
   }).catch((error: unknown) => {
-    clear(failureMessage(error));
+    if (!signal?.aborted) clear(failureMessage(error));
     throw error;
   });
   if (
@@ -262,7 +276,7 @@ async function authenticated(path: string): Promise<Response> {
     snapshot.account.account_id !== accountID
   )
     throw new SessionError("登录状态已变化，请重新登录。", 401);
-  response = await request(path, "GET", undefined, accessToken);
+  response = await request(path, "GET", undefined, accessToken, signal);
   if (response.status === 401) {
     clear("登录已失效，请重新登录。");
     channel?.postMessage("session-changed");
@@ -349,6 +363,23 @@ async function authorizedBinaryWrite(
   );
 }
 
+async function verifyBrowserSession(accountID: string, expectedSession: string) {
+  if (!accessToken.startsWith("ka1.")) {
+    await refreshUnlocked(accountID, expectedSession);
+    return;
+  }
+  const response = await request("/api/v1/auth/session", "POST", undefined, accessToken);
+  if (response.ok) return;
+  if (await refreshable(response)) {
+    await refreshUnlocked(accountID, expectedSession);
+    return;
+  }
+  throw new SessionError(
+    response.status === 401 ? "登录状态已变化，请重新登录。" : "身份服务暂时不可用。",
+    response.status,
+  );
+}
+
 async function verifiedWrite(
   send: (token: string) => Promise<Response>,
 ): Promise<Response> {
@@ -356,7 +387,7 @@ async function verifiedWrite(
     throw new SessionError("请先登录。", 401);
   const before = generation;
   const accountID = snapshot.account.account_id;
-  const sessionID = tokenSession(accessToken);
+  const expectedSession = sessionID;
   return coordinate(async () => {
     if (
       generation !== before ||
@@ -365,7 +396,7 @@ async function verifiedWrite(
     )
       throw new SessionError("登录状态已变化，请重新登录。", 401);
     try {
-      await refreshUnlocked(accountID, sessionID);
+      await verifyBrowserSession(accountID, expectedSession);
     } catch (error) {
       clear(failureMessage(error));
       throw error;
@@ -396,7 +427,7 @@ async function changePassword(current: string, next: string): Promise<void> {
     throw new SessionError("请先登录。", 401);
   const before = generation;
   const accountID = snapshot.account.account_id;
-  const sessionID = tokenSession(accessToken);
+  const expectedSession = sessionID;
   await coordinate(async () => {
     if (
       generation !== before ||
@@ -405,7 +436,7 @@ async function changePassword(current: string, next: string): Promise<void> {
     )
       throw new SessionError("登录状态已变化，请重新登录。", 401);
     try {
-      await refreshUnlocked(accountID, sessionID);
+      await verifyBrowserSession(accountID, expectedSession);
     } catch (error) {
       clear(failureMessage(error));
       throw error;
@@ -441,36 +472,21 @@ async function logout(): Promise<void> {
     clear();
     return;
   }
-  const before = generation;
-  const accountID = snapshot.account.account_id;
-  const sessionID = tokenSession(accessToken);
+  const token = accessToken;
+  clear();
+  const loggedOutGeneration = generation;
   try {
     await coordinate(async () => {
-      if (
-        generation !== before ||
-        snapshot.status !== "ready" ||
-        snapshot.account.account_id !== accountID
-      )
-        throw new SessionError("登录状态已变化，请重新登录。", 401);
-      await refreshUnlocked(accountID, sessionID);
-      // Do not replay an ambiguous logout request or revoke a different tab's session.
-      const response = await request(
-        "/api/v1/auth/logout",
-        "POST",
-        undefined,
-        accessToken,
-      );
+      if (generation !== loggedOutGeneration)
+        throw new SessionError("登录状态已变化，请重试。");
+      const response = await request("/api/v1/auth/logout", "POST", undefined, token);
       if (!response.ok)
-        throw new SessionError(
-          "退出请求未完成，会话可能仍然有效。",
-          response.status,
-        );
+        throw new SessionError("退出请求未完成，会话可能仍然有效。", response.status);
       clear("已退出登录。");
       channel?.postMessage("session-changed");
     });
   } catch (error) {
-    clear(failureMessage(error));
-    channel?.postMessage("session-changed");
+    if (generation === loggedOutGeneration) clear(failureMessage(error));
     throw error;
   }
 }

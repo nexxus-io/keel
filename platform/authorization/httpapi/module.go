@@ -4,6 +4,8 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"github.com/gin-gonic/gin"
+	"net/http"
 
 	"github.com/nexxus-io/keel/foundation/module"
 	"github.com/nexxus-io/keel/platform/authorization"
@@ -37,7 +39,33 @@ func (*Module) Stop(context.Context) error  { return nil }
 func (m *Module) DependencyBindings() []module.Module {
 	return []module.Module{m.ids.Module(), m.provider}
 }
-func (m *Module) RegisterRoutes(r module.Router) error { return m.handler.Register(r) }
+func (m *Module) RegisterRoutes(r module.Router) error {
+	if err := m.handler.Register(r); err != nil {
+		return err
+	}
+	if m.ids.PolicyState() == nil {
+		return nil
+	}
+	return r.Handle(http.MethodGet, "/permissions", m.ids.Middleware(), m.permissions)
+}
+func (m *Module) permissions(c *gin.Context) {
+	ctx := c.Request.Context()
+	p, err := m.ids.CurrentPrincipal(ctx)
+	var grants []string
+	if err == nil {
+		grants, err = m.provider.EffectivePermissions(ctx, p)
+	}
+	switch {
+	case errors.Is(err, identity.ErrInvalidSession):
+		c.JSON(401, gin.H{"code": "unauthenticated"})
+	case errors.Is(err, authorization.ErrForbidden):
+		c.JSON(403, gin.H{"code": "forbidden"})
+	case err != nil:
+		c.JSON(503, gin.H{"code": "authorization_unavailable"})
+	default:
+		c.JSON(200, gin.H{"permissions": grants})
+	}
+}
 
 type reader struct {
 	identities *identity.Runtime

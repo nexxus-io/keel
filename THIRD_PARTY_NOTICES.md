@@ -31,6 +31,8 @@ applications must review the applicable notices and redistribution terms.
 Some build dependencies have MPL-2.0 (lightningcss), CC-BY-4.0 (caniuse-lite),
 or BlueOak-1.0.0 (isexe, minimatch) licenses.
 
+The Valkey client dependency, valkey-go, is distributed under Apache-2.0.
+
 The Nacos integration has an Alibaba Cloud SDK transitive dependency chain.
 The exact selected archives have been reviewed for standalone license files:
 

@@ -12,6 +12,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6 // indirect
+	github.com/valkey-io/valkey-go v1.0.80 // indirect
 )
 
 require (
@@ -64,8 +65,8 @@ require (
 	github.com/matttproud/golang_protobuf_extensions v1.0.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
-	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120801
-	github.com/nexxus-io/keel/platform v0.1.0-dev.2026120801
+	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120802
+	github.com/nexxus-io/keel/platform v0.1.0-dev.2026120802
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.2.4 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

@@ -5,6 +5,8 @@ package identity
 import (
 	"context"
 	"errors"
+	"github.com/nexxus-io/keel/platform/identity/internal/infrastructure/sessioncache"
+	vk "github.com/valkey-io/valkey-go"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,15 +22,21 @@ import (
 )
 
 var ErrInvalidSession = domain.ErrInvalidSession
+var ErrAccessExpired = domain.ErrAccessExpired
+var ErrAccessRotated = domain.ErrAccessRotated
 var ErrAccountNotFound = domain.ErrAccountNotFound
 
 type Options struct {
-	JWTKey          []byte
-	Issuer          string
-	Audience        string
-	AccessLifetime  time.Duration
-	RefreshLifetime time.Duration
-	SecureCookie    bool
+	JWTKey                  []byte
+	Issuer                  string
+	Audience                string
+	AccessLifetime          time.Duration
+	RefreshLifetime         time.Duration
+	SecureCookie            bool
+	SessionClient           vk.Client
+	SessionKeyPrefix        string
+	SessionAbsoluteLifetime time.Duration
+	PermissionCacheLifetime time.Duration
 }
 
 // Principal is an opaque authenticated identity, not an authorization
@@ -65,9 +73,11 @@ type Authenticator interface {
 }
 
 type Runtime struct {
-	service *application.Service
-	module  module.Module
-	pool    *pgxpool.Pool
+	cache         *sessioncache.Cache
+	permissionTTL time.Duration
+	service       *application.Service
+	module        module.Module
+	pool          *pgxpool.Pool
 }
 
 func New(pool *pgxpool.Pool, options Options) (*Runtime, error) {
@@ -75,16 +85,29 @@ func New(pool *pgxpool.Pool, options Options) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	signer, err := identityjwt.New(options.JWTKey, options.Issuer, options.Audience, options.AccessLifetime)
-	if err != nil {
-		return nil, err
+	var cache *sessioncache.Cache
+	if options.SessionClient != nil || options.SessionKeyPrefix != "" {
+		cache, err = sessioncache.New(options.SessionClient, options.SessionKeyPrefix)
+		if err != nil {
+			return nil, err
+		}
+		store.WithCache(cache)
 	}
 	verifier := password.Bcrypt{}
 	dummy, err := verifier.Hash("not-an-existing-account")
 	if err != nil {
 		return nil, err
 	}
-	service, err := application.New(store, verifier, signer, dummy, options.RefreshLifetime)
+	var service *application.Service
+	if cache != nil {
+		service, err = application.NewDistributed(store, store, cache, verifier, dummy, options.AccessLifetime, options.RefreshLifetime, options.SessionAbsoluteLifetime)
+	} else {
+		signer, signerErr := identityjwt.New(options.JWTKey, options.Issuer, options.Audience, options.AccessLifetime)
+		if signerErr != nil {
+			return nil, signerErr
+		}
+		service, err = application.New(store, verifier, signer, dummy, options.RefreshLifetime)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +115,23 @@ func New(pool *pgxpool.Pool, options Options) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Runtime{service: service, module: handler, pool: pool}, nil
+	permissionTTL := options.PermissionCacheLifetime
+	if permissionTTL < 0 || permissionTTL > time.Hour {
+		return nil, errors.New("invalid permission cache lifetime")
+	}
+	if permissionTTL == 0 {
+		permissionTTL = 10 * time.Minute
+	}
+	return &Runtime{cache: cache, permissionTTL: permissionTTL, service: service, module: handler, pool: pool}, nil
+}
+
+// InitializeDistributedSessions provisions the control record for this scope.
+func InitializeDistributedSessions(ctx context.Context, client vk.Client, prefix string) error {
+	cache, err := sessioncache.New(client, prefix)
+	if err != nil {
+		return err
+	}
+	return cache.Initialize(ctx)
 }
 
 func (r *Runtime) Module() module.Module { return r.module }
@@ -139,6 +178,21 @@ func (p Principal) validFor(r *Runtime, now time.Time) bool {
 	return r != nil && p.origin == r && p.validAt(now)
 }
 
+// checkCachedSession runs after acquiring the durable identity locks.
+func (r *Runtime) checkCachedSession(ctx context.Context, p Principal) error {
+	if r.cache == nil {
+		return nil
+	}
+	active, err := r.cache.Active(ctx, domain.Principal{AccountID: p.accountID, SessionID: p.sessionID, AccountVersion: p.accountVersion})
+	if err != nil {
+		return err
+	}
+	if !active {
+		return ErrInvalidSession
+	}
+	return nil
+}
+
 // AccountInTransaction revalidates a principal against locked identity rows
 // in a caller-owned PostgreSQL transaction. The caller must use the same
 // database as the configured identity store and perform authorization,
@@ -155,6 +209,9 @@ func (r *Runtime) AccountInTransaction(ctx context.Context, tx pgx.Tx, p Princip
 	}
 	a, err := identitystore.AccountInTransaction(ctx, tx, domain.Principal{AccountID: p.accountID, SessionID: p.sessionID, AccountVersion: p.accountVersion})
 	if err != nil {
+		return Account{}, err
+	}
+	if err := r.checkCachedSession(ctx, p); err != nil {
 		return Account{}, err
 	}
 	if !p.validFor(r, time.Now()) {
@@ -178,6 +235,9 @@ func (r *Runtime) AccountPairInTransaction(ctx context.Context, tx pgx.Tx, p Pri
 		return Account{}, TargetAccount{}, ErrInvalidSession
 	}
 	if err != nil {
+		return Account{}, TargetAccount{}, err
+	}
+	if err := r.checkCachedSession(ctx, p); err != nil {
 		return Account{}, TargetAccount{}, err
 	}
 	return Account{ID: a.ID, Login: a.Login, SuperAdmin: a.SuperAdmin, MustChangePassword: a.MustChangePassword}, TargetAccount{ID: target.ID, Enabled: target.Enabled, SuperAdmin: target.SuperAdmin, Version: target.Version}, nil
