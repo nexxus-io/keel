@@ -4,12 +4,12 @@
 
 ## 获取依赖
 
-先在 Keel 根目录运行 `python3 scripts/build-local-foundation.py artifacts/keel-candidate --version v0.1.0-dev.2026120702 --candidate`，再取得并校验本地制品，设置文件代理和可信第三方依赖代理；全内网应使用内部代理并预置第三方依赖。以当前开发快照为例，以下路径需要替换：
+先在 Keel 根目录运行 `python3 scripts/build-local-foundation.py artifacts/keel-candidate --version v0.1.0-dev.2026120703 --candidate`，再取得并校验本地制品，设置文件代理和可信第三方依赖代理；全内网应使用内部代理并预置第三方依赖。以当前开发快照为例，以下路径需要替换：
 
 ```sh
 export GOPROXY='file:///绝对路径/keel-candidate/proxy,https://proxy.golang.org,direct'
 export GONOSUMDB='github.com/nexxus-io/keel/*'
-go mod edit -require=github.com/nexxus-io/keel/foundation@v0.1.0-dev.2026120702 -require=github.com/nexxus-io/keel/platform@v0.1.0-dev.2026120702
+go mod edit -require=github.com/nexxus-io/keel/foundation@v0.1.0-dev.2026120703 -require=github.com/nexxus-io/keel/platform@v0.1.0-dev.2026120703
 go mod tidy
 go test ./...
 ```

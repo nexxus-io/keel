@@ -3,8 +3,8 @@ module example.invalid/keel-system-example
 go 1.26.4
 
 require (
-	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120702
-	github.com/nexxus-io/keel/platform v0.1.0-dev.2026120702
+	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120703
+	github.com/nexxus-io/keel/platform v0.1.0-dev.2026120703
 )
 
 require (

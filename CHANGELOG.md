@@ -3,7 +3,15 @@
 All notable public changes to Keel are recorded here. Versions describe
 the compatible Foundation, Platform and Web release combination.
 
-## [Unreleased] — first public candidate
+## [Unreleased] — OIDC publishing validation
+
+Target version: `v0.1.0-dev.2026120703` (npm: `0.1.0-dev.2026120703`).
+
+- Synchronize Foundation, Platform, Web and consumer lockfiles for the next pre-release.
+- Validate the npm Trusted Publisher using the verified GitHub Release artifact.
+- No business features, public API, database migrations or session behavior changes.
+
+## [v0.1.0-dev.2026120702] — 2026-12-07
 
 Target version: `v0.1.0-dev.2026120702` (npm: `0.1.0-dev.2026120702`).
 
@@ -46,5 +54,4 @@ Target version: `v0.1.0-dev.2026120702` (npm: `0.1.0-dev.2026120702`).
   implemented database backend.
 - Real deployment and database upgrade tests require an isolated environment.
 
-The first public release has not been published yet. Move this entry into
-its published version heading when the release is completed.
+Published on GitHub and npm.

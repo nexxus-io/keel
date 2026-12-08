@@ -1,6 +1,6 @@
 {
   "name": "@nexxus-io/keel-web",
-  "version": "0.1.0-dev.2026120702",
+  "version": "0.1.0-dev.2026120703",
   "private": false,
   "license": "Apache-2.0",
   "type": "module",
@@ -41,8 +41,8 @@
   },
   "keelCompatibility": {
     "edition": "standard",
-    "foundation": "v0.1.0-dev.2026120702",
-    "platform": "v0.1.0-dev.2026120702",
+    "foundation": "v0.1.0-dev.2026120703",
+    "platform": "v0.1.0-dev.2026120703",
     "browserSession": "0.1.0",
     "routeContract": 1
   },

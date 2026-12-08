@@ -296,10 +296,10 @@ github.com/mwitkow/go-conntrack v0.0.0-20161129095857-cc309e4a2223/go.mod h1:qRW
 github.com/mwitkow/go-conntrack v0.0.0-20190716064945-2f068394615f/go.mod h1:qRWi+5nqEBWmkhHvq77mSJWrCKwh8bxhgT7d/eI7P4U=
 github.com/nacos-group/nacos-sdk-go/v2 v2.3.6 h1:yJFBWOKbNntdO+a703QShiqAefOFSY6myq+cbAbavFg=
 github.com/nacos-group/nacos-sdk-go/v2 v2.3.6/go.mod h1:ygUBdt7eGeYBt6Lz2HO3wx7crKXk25Mp80568emGMWU=
-github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120702 h1:ztFfPSqxQ3WTRs/ieHz+OizW3QNrfgIsa7a57DbOrl4=
-github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120702/go.mod h1:COYN1fishflYU8jeV815KM9orHPuxXcFSP0ivInj+jE=
-github.com/nexxus-io/keel/platform v0.1.0-dev.2026120702 h1:e26CSQkqT/cLCr0bQzVLmjU5tK7ajLSnj78FSzr2tgo=
-github.com/nexxus-io/keel/platform v0.1.0-dev.2026120702/go.mod h1:s4WzLraGEqm73rIUvKQg6K8urZhNaWZpJ3Ky58Xyk/M=
+github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120703 h1:Iz9AX7ehntNvmTTmVh5ZDR9D5H9n8g+693+ZdXx8FhE=
+github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120703/go.mod h1:COYN1fishflYU8jeV815KM9orHPuxXcFSP0ivInj+jE=
+github.com/nexxus-io/keel/platform v0.1.0-dev.2026120703 h1:kFPacqR41nQJQW+1JvCL37wIf/nupQKWOnil3O9YUIs=
+github.com/nexxus-io/keel/platform v0.1.0-dev.2026120703/go.mod h1:+vQV/tmTZvpjtI+cx/Rl0UdahfKktA+CnGwQ9ObmwaU=
 github.com/niemeyer/pretty v0.0.0-20200227124842-a10e7caefd8e/go.mod h1:zD1mROLANZcx1PVRCS0qkT7pwLkGfwJo4zjcN/Tysno=
 github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc h1:Ak86L+yDSOzKFa7WM5bf5itSOo1e3Xh8bm5YCMUXIjQ=
 github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc/go.mod h1:Lu3tH6HLW3feq74c2GC+jIMS/K2CFcDWnWD9XkenwhI=
