@@ -71,13 +71,16 @@ Configure the npm trusted publisher for repository `nexxus-io/keel`,
 workflow filename `npm-publish.yml`, no environment, and allow `npm publish`.
 Do not grant separate dist-tag access or configure a long-lived publish token.
 After the GitHub Release succeeds, select **Actions → Publish web package to
-npm → Run workflow**, choose the release commit on the default branch (master
+npm → Run workflow**, choose the latest workflow revision on the default branch (master
 for the current release), and enter `v0.1.0-dev.2026120703` in the tag input.
 The workflow downloads the selected release, verifies checksums and package
 manifest, and uses OIDC to publish that exact tarball. Pre-releases use the
 next dist-tag; stable versions use latest. A new trusted publisher must
 complete its first successful publish within two days. Confirm its status
-on npm and independently verify registry metadata and the tarball. See
+on npm and independently verify registry metadata and the tarball. If a
+workflow-only fix is required after a GitHub Release, commit it to the default
+branch and dispatch a new workflow run using the existing release tag. Do not
+move the tag or rerun the old failed workflow revision. See
 [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
 GitHub and npm publication require the maintainer's credentials and
 configuration; the local package build needs neither.
