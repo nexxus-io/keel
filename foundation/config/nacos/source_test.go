@@ -122,3 +122,29 @@ func TestExplicitGRPCPortAndDefaultBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedStartupSessionFetchesOnlyDeclaredDocuments(t *testing.T) {
+	fake := &fakeClient{body: `{}`}
+	opened := 0
+	s := Source{Host: "nacos.internal", Port: 8848, Scheme: "https", CacheDir: filepath.Join(t.TempDir(), "private"), newClient: func(vo.NacosClientParam) (client, error) { opened++; return fake, nil }}
+	session, err := s.Open(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	a, b := session.Document("SYSTEM", "app.json"), session.Document("MODULE", "cmdb.json")
+	if _, err = a.Load(context.Background()); err != nil || fake.got.DataId != "app.json" {
+		t.Fatal(err)
+	}
+	if _, err = b.Load(context.Background()); err != nil || fake.got.DataId != "cmdb.json" || opened != 1 {
+		t.Fatal("client not reused")
+	}
+	session.Close()
+	session.Close()
+	if !fake.closed {
+		t.Fatal("client not closed")
+	}
+	if _, err = b.Load(context.Background()); err == nil {
+		t.Fatal("closed session accepted")
+	}
+}

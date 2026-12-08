@@ -4,9 +4,11 @@ package nacos
 import (
 	"context"
 	"errors"
+	"github.com/nexxus-io/keel/foundation/config"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/nacos-group/nacos-sdk-go/v2/clients"
 	"github.com/nacos-group/nacos-sdk-go/v2/common/constant"
@@ -39,11 +41,35 @@ type client interface {
 // parameter; it uses its own request timeout and cannot be interrupted by ctx
 // until the SDK call returns.
 func (s Source) Load(ctx context.Context) ([]byte, error) {
+	if s.Group == "" || s.DataID == "" {
+		return nil, errors.New("invalid Nacos group or data ID")
+	}
+	session, err := s.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	return session.Document(s.Group, s.DataID).Load(ctx)
+}
+
+// Session is one startup-only client shared by the composition root for
+// multiple declared documents in a single namespace. Close releases SDK
+// resources and deletes the isolated cache. It does not implement hot reload.
+type Session struct {
+	mu         sync.Mutex
+	client     client
+	startupDir string
+	closed     bool
+}
+
+// Open initializes a Nacos connection without requesting a document. Group
+// and DataID on Source are ignored here; choose them in Document.
+func (s Source) Open(ctx context.Context) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(s.Host) == "" || s.Port < 1 || s.Port > 65535 || s.Group == "" || s.DataID == "" {
-		return nil, errors.New("invalid Nacos host, port, group or data ID")
+	if strings.TrimSpace(s.Host) == "" || s.Port < 1 || s.Port > 65535 {
+		return nil, errors.New("invalid Nacos host or port")
 	}
 	if s.GrpcPort > 65535 || (s.GrpcPort == 0 && s.Port > 64535) {
 		return nil, errors.New("invalid Nacos gRPC port")
@@ -74,7 +100,7 @@ func (s Source) Load(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, errors.New("cannot initialize Nacos startup cache")
 	}
-	defer os.RemoveAll(startupDir)
+
 	cc := constant.NewClientConfig(
 		constant.WithNamespaceId(s.Namespace),
 		constant.WithUsername(s.Username),
@@ -93,11 +119,42 @@ func (s Source) Load(ctx context.Context) ([]byte, error) {
 		factory = func(param vo.NacosClientParam) (client, error) { return clients.NewConfigClient(param) }
 	}
 	client, err := factory(vo.NacosClientParam{ClientConfig: cc, ServerConfigs: []constant.ServerConfig{*sc}})
-	if err != nil {
+	if err != nil || client == nil {
+		os.RemoveAll(startupDir)
 		return nil, errors.New("cannot initialize Nacos client")
 	}
-	defer client.CloseClient()
-	value, err := client.GetConfig(vo.ConfigParam{DataId: s.DataID, Group: s.Group})
+	session := &Session{client: client, startupDir: startupDir}
+	if err := ctx.Err(); err != nil {
+		session.Close()
+		return nil, err
+	}
+	return session, nil
+}
+
+type document struct {
+	session       *Session
+	group, dataID string
+}
+
+// Document returns a configuration source without making a remote request.
+func (s *Session) Document(group, dataID string) config.Source { return document{s, group, dataID} }
+func (d document) Load(ctx context.Context) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if d.session == nil || strings.TrimSpace(d.group) == "" || strings.TrimSpace(d.dataID) == "" {
+		return nil, errors.New("invalid Nacos document")
+	}
+	s := d.session
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.client == nil {
+		return nil, errors.New("Nacos startup session closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	value, err := s.client.GetConfig(vo.ConfigParam{DataId: d.dataID, Group: d.group})
 	if err != nil || strings.TrimSpace(value) == "" || len(value) > 1<<20 {
 		return nil, errors.New("cannot load Nacos configuration")
 	}
@@ -105,4 +162,21 @@ func (s Source) Load(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	return []byte(value), nil
+}
+func (s *Session) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	if s.client != nil {
+		s.client.CloseClient()
+	}
+	if s.startupDir != "" {
+		os.RemoveAll(s.startupDir)
+	}
 }

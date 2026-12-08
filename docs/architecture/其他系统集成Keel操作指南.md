@@ -1,6 +1,6 @@
 # 其他系统集成 Keel 操作指南
 
-适用基线为 Keel 公开候选版本 `v0.1.0-dev.2026120703`。以下用一个全新的 network-ops 项目演示。最终由业务项目自己的 Go 进程提供系统 API 和业务 API，由项目自己的前端提供页面。
+适用基线为 Keel 公开候选版本 `v0.1.0-dev.2026120801`。以下用一个全新的 network-ops 项目演示。最终由业务项目自己的 Go 进程提供系统 API 和业务 API，由项目自己的前端提供页面。
 
 ## 1. 先确定项目边界
 
@@ -21,7 +21,7 @@
 ```sh
 export KEEL_SRC=/absolute/path/to/keel
 export KEEL_BUNDLE="$KEEL_SRC/artifacts/keel-candidate"
-export KEEL_VERSION=v0.1.0-dev.2026120703
+export KEEL_VERSION=v0.1.0-dev.2026120801
 # 如尚未生成制品，在空目标目录执行：
 python3 "$KEEL_SRC/scripts/build-local-foundation.py" "$KEEL_BUNDLE" --version "$KEEL_VERSION" --candidate
 (cd "$KEEL_BUNDLE" && shasum -a 256 -c SHA256SUMS)

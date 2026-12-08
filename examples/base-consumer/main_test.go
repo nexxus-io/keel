@@ -4,6 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"example.invalid/keel-consumer-example/internal/examplemodule"
@@ -36,5 +39,37 @@ func TestOptionalModuleIsolated(t *testing.T) {
 		if err := h.Stop(context.Background()); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestAssemblyInjectsOnlyEnabledModuleConfig(t *testing.T) {
+	ctx := context.Background()
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	if _, mods, err := assemble(ctx, false, "", missing); err != nil || len(mods) != 0 {
+		t.Fatalf("disabled module config must not load: %v", err)
+	}
+	if _, _, err := assemble(ctx, true, "", missing); err == nil {
+		t.Fatal("required config failed open")
+	}
+	path := filepath.Join(t.TempDir(), "module.json")
+	if err := os.WriteFile(path, []byte(`{"message":"injected"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, mods, err := assemble(ctx, true, "", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := host.NewStrict(mods...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop(ctx)
+	r := httptest.NewRecorder()
+	h.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/api/v1/example/hello", nil))
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "injected") {
+		t.Fatal(r.Code, r.Body.String())
 	}
 }

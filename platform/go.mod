@@ -6,7 +6,7 @@ require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120703
+	github.com/nexxus-io/keel/foundation v0.1.0-dev.2026120801
 	golang.org/x/crypto v0.59.0
 )
 

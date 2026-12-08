@@ -65,11 +65,11 @@ go run ./cmd/keel serve
 {"listen_addr":"127.0.0.1:8080","shutdown_seconds":15,"postgres":[{"name":"main","dsn":"postgres://USER:PASSWORD@HOST:5432/MAIN","max_connections":10},{"name":"other","dsn":"postgres://USER:PASSWORD@HOST:5432/OTHER","max_connections":5}]}
 ```
 
-根组合工程通过本地 `replace` 联合开发，发布子模块使用明确版本依赖，候选版本为 `v0.1.0-dev.2026120703`，待推送标签并完成远程拉取验证。`check-permission-upgrade` 只预检底座内置权限，接入项目应自行构造包含业务模块的权限计划。刷新令牌及协议详情见[身份说明](platform/identity/README.md)。
+根组合工程通过本地 `replace` 联合开发，发布子模块使用明确版本依赖，候选版本为 `v0.1.0-dev.2026120801`，待推送标签并完成远程拉取验证。`check-permission-upgrade` 只预检底座内置权限，接入项目应自行构造包含业务模块的权限计划。刷新令牌及协议详情见[身份说明](platform/identity/README.md)。
 
 ## 本地检查
 
-安装 Go、Python、Node 和 pnpm，并按工作台锁文件安装前端依赖后，可在仓库根目录运行 `scripts/check-public-release.sh`：它先在本地生成未发布候选模块，再逐个检查三个 Go module、执行本地快照升级演练以及工作台 lint、测试和构建。脚本清除外部测试服务地址，默认不会连接 PostgreSQL 或 Nacos；依赖数据库或 Nacos 的测试会跳过，因此此命令不能代替隔离环境联调或正式发布检查。后端发布检查使用 `python3 scripts/check-release-readiness.py --backend --version v0.1.0-dev.2026120703`；完整检查还包含公开前端制品及其版本兼容性。操作参见版本发布与项目升级设计。
+安装 Go、Python、Node 和 pnpm，并按工作台锁文件安装前端依赖后，可在仓库根目录运行 `scripts/check-public-release.sh`：它先在本地生成未发布候选模块，再逐个检查三个 Go module、执行本地快照升级演练以及工作台 lint、测试和构建。脚本清除外部测试服务地址，默认不会连接 PostgreSQL 或 Nacos；依赖数据库或 Nacos 的测试会跳过，因此此命令不能代替隔离环境联调或正式发布检查。后端发布检查使用 `python3 scripts/check-release-readiness.py --backend --version v0.1.0-dev.2026120801`；完整检查还包含公开前端制品及其版本兼容性。操作参见版本发布与项目升级设计。
 
 前端标准版已建立公共扩展入口与本地版本制品机制，发布及组合兼容关系见[前端发行与兼容矩阵](docs/architecture/前端发行与兼容矩阵.md)。
 
@@ -80,3 +80,5 @@ Keel 自研代码采用 [Apache-2.0](LICENSE)，前端原模板 [MIT 许可](app
 ## 贡献与安全
 
 开发与提交规范见[贡献指南](CONTRIBUTING.md)，安全问题见[安全政策](SECURITY.md)，版本变化见[变更日志](CHANGELOG.md)。
+
+统一配置源、强类型配置快照、按模块选择资源及显式注入见[统一配置与显式装配](docs/architecture/统一配置与显式装配.md)。

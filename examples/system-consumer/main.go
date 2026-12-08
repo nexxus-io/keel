@@ -18,6 +18,7 @@ import (
 	"github.com/nexxus-io/keel/foundation/host"
 	"github.com/nexxus-io/keel/foundation/module"
 	"github.com/nexxus-io/keel/foundation/postgres"
+	"github.com/nexxus-io/keel/foundation/resource"
 	"github.com/nexxus-io/keel/foundation/server"
 	"github.com/nexxus-io/keel/platform/accountadmin"
 	accounthttp "github.com/nexxus-io/keel/platform/accountadmin/httpapi"
@@ -76,16 +77,30 @@ func run(ctx context.Context, args []string) error {
 			CacheDir: os.Getenv("EXAMPLE_NACOS_CACHE_DIR"), CAFile: os.Getenv("EXAMPLE_NACOS_CA_FILE"),
 			CertFile: os.Getenv("EXAMPLE_NACOS_CERT_FILE"), KeyFile: os.Getenv("EXAMPLE_NACOS_KEY_FILE")})
 	}
-	settings, err := config.Load(ctx, "", sources...)
+	system := config.Declare("system", config.Defaults, config.ValidateSettings, sources...)
+	snapshot, err := config.LoadDocuments(ctx, system)
 	if err != nil {
 		return err
 	}
-	// No pool is created until every selected configuration source has returned.
-	pools, err := postgres.Open(ctx, settings.Postgres)
+	settings, err := system.Read(snapshot)
 	if err != nil {
 		return err
 	}
-	defer pools.Close()
+	// Select only the pools required by active modules before creating any client.
+	selected, err := postgres.Select(settings.Postgres, "main")
+	if err != nil {
+		return err
+	}
+	binding := resource.Declare("postgres", func(ctx context.Context) (*postgres.Pools, error) { return postgres.Open(ctx, selected) }, nil, func(_ context.Context, p *postgres.Pools) error { p.Close(); return nil })
+	resources, err := resource.Open(ctx, context.Background(), binding)
+	if err != nil {
+		return err
+	}
+	defer resources.Close(context.Background())
+	pools, err := binding.Read(resources)
+	if err != nil {
+		return err
+	}
 	pool, err := pools.Get("main")
 	if err != nil {
 		return err

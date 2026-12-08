@@ -50,7 +50,8 @@ func Load(ctx context.Context, addressOverride string, sources ...Source) (Setti
 	if err := ctx.Err(); err != nil {
 		return Settings{}, err
 	}
-	cfg := Settings{ListenAddr: "127.0.0.1:8080", ShutdownSeconds: 15}
+	cfg := Defaults()
+	cfg.Postgres = nil
 	for index, source := range sources {
 		if source == nil {
 			return Settings{}, fmt.Errorf("config source %d is nil", index)
@@ -78,11 +79,24 @@ func Load(ctx context.Context, addressOverride string, sources ...Source) (Setti
 	if addressOverride != "" {
 		cfg.ListenAddr = addressOverride
 	}
-	if _, _, err := net.SplitHostPort(cfg.ListenAddr); err != nil {
-		return Settings{}, errors.New("invalid listen address")
-	}
-	if cfg.ShutdownSeconds < 1 || cfg.ShutdownSeconds > 300 {
-		return Settings{}, errors.New("shutdown_seconds must be between 1 and 300")
+	if err := ValidateSettings(cfg); err != nil {
+		return Settings{}, err
 	}
 	return cfg, nil
+}
+
+// Defaults supplies the standard host configuration for typed documents.
+func Defaults() Settings {
+	return Settings{ListenAddr: "127.0.0.1:8080", ShutdownSeconds: 15, Postgres: []postgres.Config{}}
+}
+
+// ValidateSettings checks host settings without initializing any connection.
+func ValidateSettings(cfg Settings) error {
+	if _, _, err := net.SplitHostPort(cfg.ListenAddr); err != nil {
+		return errors.New("invalid listen address")
+	}
+	if cfg.ShutdownSeconds < 1 || cfg.ShutdownSeconds > 300 {
+		return errors.New("shutdown_seconds must be between 1 and 300")
+	}
+	return nil
 }

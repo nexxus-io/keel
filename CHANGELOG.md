@@ -3,7 +3,16 @@
 All notable public changes to Keel are recorded here. Versions describe
 the compatible Foundation, Platform and Web release combination.
 
-## [Unreleased] — OIDC publishing validation
+## [Unreleased] — typed configuration and resource assembly
+
+Target version: `v0.1.0-dev.2026120801` (npm: `0.1.0-dev.2026120801`).
+
+- Add typed, selected configuration documents and independent startup snapshots.
+- Share one Nacos startup session across selected documents.
+- Select named PostgreSQL pools and manage typed resources with rollback and readiness.
+- Preserve legacy single-source APIs and demonstrate constructor injection in independent consumers.
+
+## [v0.1.0-dev.2026120703] — 2026-12-08
 
 Target version: `v0.1.0-dev.2026120703` (npm: `0.1.0-dev.2026120703`).
 
