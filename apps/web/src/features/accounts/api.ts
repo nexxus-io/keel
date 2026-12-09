@@ -72,6 +72,22 @@ export async function changeStatus(
     throw new WriteOutcomeUnknown();
 }
 
+// Session management routes are available only in distributed session mode.
+export async function supportsSessionManagement(): Promise<boolean> {
+  const response = await session.authenticated("/api/v1/auth/sessions");
+  return response.ok;
+}
+
+export async function revokeSessions(id: string): Promise<void> {
+  const response = await session.authorizedWrite(
+    `/api/v1/accounts/${id}/sessions`,
+    "DELETE",
+    undefined,
+  );
+  checkWrite(response);
+  if (response.status !== 204) throw new WriteOutcomeUnknown();
+}
+
 export async function resetPassword(
   id: string,
   version: number,

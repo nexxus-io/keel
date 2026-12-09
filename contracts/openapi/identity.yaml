@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: >-
     开发中的身份 API。访问令牌短期有效，刷新令牌通过 HttpOnly Cookie 传递；
-    系统管理及跨模块强制改密尚未完成。需要访问令牌的接口仅接受一个 Authorization 头；
+    分布式模式使用不透明访问令牌，非分布式模式使用 JWT。需要访问令牌的接口仅接受一个 Authorization 头；
     写接口仅接受一个值为 1 的 X-Keel-Request 头。
     登录和改密的 JSON 最大 8192 字节，拒绝重复、未知或缺失字段、null 和大小写别名。
 paths:
@@ -103,9 +103,64 @@ paths:
         '401': {$ref: '#/components/responses/Error'}
         '403': {description: '请求来源或客户端请求头校验失败；响应可以是纯文本'}
         '503': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/session:
+    post:
+      summary: 校验浏览器访问令牌与刷新 Cookie 属于同一会话
+      description: 仅分布式会话模式注册；不轮换或延长会话。非分布式模式无此路由。
+      security:
+        - AccessToken: []
+          ClientHeader: []
+          RefreshCookie: []
+      responses:
+        '204': {description: 会话匹配且有效}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: 客户端请求头无效}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/sessions:
+    get:
+      summary: 查询当前账号的有效会话
+      description: 仅分布式会话模式注册。会话结果不包含令牌。
+      security: [{AccessToken: []}]
+      responses:
+        '200':
+          description: 会话列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, current, created_at, last_refresh_at, refresh_expires_at, absolute_expires_at]
+                      properties:
+                        id: {type: string, description: 会话标识，不是访问或刷新令牌}
+                        current: {type: boolean}
+                        created_at: {type: string, format: date-time}
+                        last_refresh_at: {type: string, format: date-time}
+                        refresh_expires_at: {type: string, format: date-time}
+                        absolute_expires_at: {type: string, format: date-time}
+        '401': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /api/v1/auth/sessions/{id}:
+    delete:
+      summary: 撤销当前账号的指定会话
+      description: 仅分布式会话模式注册。撤销当前会话时同时清除刷新 Cookie。
+      security:
+        - AccessToken: []
+          ClientHeader: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 已处理撤销}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {description: 客户端请求头无效}
+        '503': {$ref: '#/components/responses/Error'}
 components:
   securitySchemes:
-    AccessToken: {type: http, scheme: bearer, bearerFormat: JWT}
+    AccessToken: {type: http, scheme: bearer, description: 分布式模式为不透明令牌；非分布式模式为 JWT。}
     RefreshCookie: {type: apiKey, in: cookie, name: keel_refresh}
     ClientHeader: {type: apiKey, in: header, name: X-Keel-Request, description: '必须为 1'}
   responses:
@@ -123,6 +178,7 @@ components:
             properties:
               access_token: {type: string}
               token_type: {type: string, enum: [Bearer]}
+              session_id: {type: string, description: 分布式模式返回的会话标识。}
     Error:
       description: 输入、认证、来源或依赖错误；不返回凭证
       content:

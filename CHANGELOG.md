@@ -3,6 +3,12 @@
 All notable public changes to Keel are recorded here. Versions describe
 the compatible Foundation, Platform and Web release combination.
 
+## [v0.1.0-dev.2026120901] — 2026-12-09
+
+- Allow consuming applications to supply the standard workbench brand.
+- Add account session revocation controls to the workbench and document the session APIs.
+- Synchronize the Foundation, Platform and Web candidate versions.
+
 ## [Unreleased] — typed configuration and resource assembly
 
 Target version: `v0.1.0-dev.2026120801` (npm: `0.1.0-dev.2026120801`).

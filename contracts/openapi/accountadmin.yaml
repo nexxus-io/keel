@@ -232,6 +232,38 @@ paths:
         '415': { description: 需要 application/json }
         '503': { description: 依赖或审计不可用，事务不提交 }
 
+  /api/v1/accounts/{id}/sessions:
+    delete:
+      summary: 撤销目标账号的全部会话
+      description: |
+        仅分布式会话模式注册；使用 user.status 的目标和范围规则，禁止操作自身或超级管理员。
+        服务端事务内重新授权、撤销并记录成功审计。
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: X-Keel-Request, in: header, required: true, schema: {type: string, enum: ['1']}}
+      responses:
+        '204': {description: 已处理撤销}
+        '400': {description: 账号标识无效}
+        '401': {description: 会话无效}
+        '403': {description: 权限、目标或客户端请求头不允许}
+        '503': {description: 依赖或审计不可用}
+  /api/v1/accounts/{id}/sessions/{sid}:
+    delete:
+      summary: 撤销目标账号的指定会话
+      description: 仅分布式会话模式注册，授权及审计规则与撤销全部会话相同。
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: sid, in: path, required: true, schema: {type: string}}
+        - {name: X-Keel-Request, in: header, required: true, schema: {type: string, enum: ['1']}}
+      responses:
+        '204': {description: 已处理撤销}
+        '400': {description: 账号或会话标识无效}
+        '401': {description: 会话无效}
+        '403': {description: 权限、目标或客户端请求头不允许}
+        '503': {description: 依赖或审计不可用}
+
 components:
   schemas:
     AccountSummary:

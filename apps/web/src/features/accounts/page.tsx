@@ -18,13 +18,14 @@ import {
   TableToolbar,
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
-import { listAccounts, type AccountPage } from "./api";
+import { listAccounts, supportsSessionManagement, type AccountPage } from "./api";
 import { CreateAccount } from "./create-account";
 import { EditProfile } from "./edit-profile";
 import { ResetPassword } from "./reset-password";
 import { StatusDialog } from "./status-dialog";
 import { RoleAssignment } from "./role-assignment";
 import { Membership } from "./membership";
+import { RevokeSessions } from "./revoke-sessions";
 import type { AccountSummary } from "./contract";
 
 export function AccountsPage() {
@@ -42,8 +43,19 @@ export function AccountsPage() {
   const [changing, setChanging] = useState<AccountSummary | null>(null);
   const [assigning, setAssigning] = useState<AccountSummary | null>(null);
   const [membership, setMembership] = useState<AccountSummary | null>(null);
+  const [revoking, setRevoking] = useState<AccountSummary | null>(null);
+  const [sessionsAvailable, setSessionsAvailable] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const refocus = useRef(false);
+  useEffect(() => {
+    let active = true;
+    void supportsSessionManagement().then((available) => {
+      if (active) setSessionsAvailable(available);
+    }).catch(() => {
+      if (active) setSessionsAvailable(false);
+    });
+    return () => { active = false; };
+  }, [revision]);
   useEffect(() => {
     let active = true;
     void listAccounts(search, cursor)
@@ -168,7 +180,7 @@ export function AccountsPage() {
               <TableHead>电话</TableHead>
               <TableHead>状态</TableHead>
               <TableHead>账号类型</TableHead>
-              <TableHead className="min-w-80">操作</TableHead>
+              <TableHead className="min-w-96">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -324,6 +336,17 @@ export function AccountsPage() {
                           重置密码
                         </button>
                       </span>
+                      {sessionsAvailable && (
+                        <span title={a.can_change_status ? "" : "当前账号无权撤销会话或该用户受保护"}>
+                          <button
+                            type="button"
+                            className="workbench-link focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:text-muted-foreground/50"
+                            disabled={!a.can_change_status}
+                            aria-label={`强制退出 ${a.login}${a.can_change_status ? "" : "，无权限或受保护"}`}
+                            onClick={() => setRevoking(a)}
+                          >强制退出</button>
+                        </span>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -408,6 +431,9 @@ export function AccountsPage() {
           close={() => setMembership(null)}
           refresh={refreshPage}
         />
+      )}
+      {revoking && (
+        <RevokeSessions account={revoking} close={() => setRevoking(null)} refresh={refreshPage} />
       )}
     </section>
   );
